@@ -78,6 +78,14 @@ final class HorizonGameClient implements GameClient, AutoCloseable {
             throw new AssertionError("Horizon did not start, see " + folder.resolve("game.log"));
     }
 
+    /** Leaves the server, and joins it again once it knows. */
+    void reconnect() {
+        ask("disconnect");
+        for (int i = 0; i < SECONDS_TO_ANSWER * 10 && this.askServer(this::player) != null; i++)
+            pause(100);
+        ask("connect", "127.0.0.1:" + server.getPort());
+    }
+
     static void pause(long milliseconds) {
         try {
             Thread.sleep(milliseconds);

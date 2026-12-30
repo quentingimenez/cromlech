@@ -9,6 +9,7 @@ import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Project;
 import java.util.ArrayList;
 import java.util.List;
@@ -196,6 +197,22 @@ final class PreviewScenario {
         this.goBack();
     }
 
+    /** The last thing before the player leaves: it is shown. */
+    void prepareToLeave() {
+        owner.type("cromlech before");
+        owner.waitTicks(20);
+    }
+
+    /** The player is there again, and did nothing yet. */
+    void comeBack() {
+        owner.waitTicks(60);
+        this.pictures("7_came_back");
+        int drawn = owner.askServer(server -> Previews.countDrawn(owner.player(server)));
+        if (drawn == 0)
+            throw new AssertionError("Nothing is drawn after coming back");
+        Cromlech.LOGGER.info("Preview: every check passed after coming back");
+    }
+
     private void goBack() {
         owner.command("tp " + owner.name() + PLACE);
         if (guest != null)
@@ -266,6 +283,12 @@ final class PreviewScenario {
         owner.swapHands();
         owner.waitTicks(20);
         checkBefore("F key again");
+        // The lines of both outlines are at the same places
+        owner.type("cromlech outline before red");
+        owner.type("cromlech outline after lime");
+        owner.type("cromlech reset");
+        owner.type("cromlech move north 3");
+        this.pictures("6_same_lines");
         owner.type("cromlech hide");
         this.pictures("6_hidden");
         checkBefore("hidden");

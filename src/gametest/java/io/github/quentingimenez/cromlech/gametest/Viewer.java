@@ -28,6 +28,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.Connection;
+import net.minecraft.network.DisconnectionDetails;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
@@ -52,9 +53,11 @@ import net.minecraft.world.entity.Relative;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Vector3fc;
 
 /** A player whose game is only what it was told: it shows what they really see. */
 final class Viewer {
@@ -63,6 +66,7 @@ final class Viewer {
 
     final ServerPlayer player;
     final GameTestHelper helper;
+    private final Connection connection;
     /** The blocks this game was told about, which are not always the real ones. */
     private final Map<BlockPos, BlockState> blocks = new HashMap<>();
     private final Map<BlockPos, CompoundTag> contents = new HashMap<>();
@@ -70,12 +74,15 @@ final class Viewer {
     private final List<Packet<?>> packets = new ArrayList<>();
 
     private Viewer(GameTestHelper helper, GameType mode) {
+        this(helper, mode, new GameProfile(UUID.randomUUID(), "viewer" + ++count));
+    }
+
+    private Viewer(GameTestHelper helper, GameType mode, GameProfile profile) {
         this.helper = helper;
         MinecraftServer server = helper.getLevel().getServer();
-        CommonListenerCookie cookie = CommonListenerCookie
-                .createInitial(new GameProfile(UUID.randomUUID(), "viewer" + ++count), false);
+        CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
         this.player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
-        Connection connection = new Connection(PacketFlow.SERVERBOUND) {
+        this.connection = new Connection(PacketFlow.SERVERBOUND) {
             @Override
             public void send(Packet<?> packet, @Nullable ChannelFutureListener listener, boolean flush) {
                 Viewer.this.receive(packet);
@@ -111,6 +118,17 @@ final class Viewer {
 
     static Viewer visitor(GameTestHelper helper, GameType mode) {
         return new Viewer(helper, mode);
+    }
+
+    /** Closes the game, like after a lost connection. */
+    void disconnect() {
+        connection.disconnect(new DisconnectionDetails(Component.literal("Closed")));
+        connection.handleDisconnection();
+    }
+
+    /** The same player, in a game which knows nothing yet. */
+    Viewer comeBack() {
+        return new Viewer(helper, GameType.CREATIVE, player.getGameProfile());
     }
 
     void op() {
@@ -201,6 +219,19 @@ final class Viewer {
                 .filter(item -> item.id() == DisplayEntityData.Text.BACKGROUND.id()
                         && item.value() instanceof Integer argb && (argb & 0xFFFFFF) == color)
                 .count();
+    }
+
+    /** How thick the lines made of a block are. */
+    Set<Float> thicknessOf(Block block) {
+        Set<Float> found = new HashSet<>();
+        for (Packet<?> packet : packets) {
+            if (packet instanceof ClientboundSetEntityDataPacket data
+                    && data.packedItems().stream().anyMatch(item -> block.defaultBlockState().equals(item.value())))
+                data.packedItems().stream().filter(item -> item.id() == DisplayEntityData.SCALE.id())
+                        .map(item -> (Vector3fc) item.value())
+                        .forEach(scale -> found.add(Math.min(scale.x(), Math.min(scale.y(), scale.z()))));
+        }
+        return found;
     }
 
     /** The names of the texts told since the packets were forgotten. */

@@ -10,7 +10,6 @@ final class Session {
     static final int NOTHING_HELD = -1;
 
     PreviewMode mode = PreviewMode.BEFORE;
-    boolean isShown = false;
     /** Some of the project was too far to be read. */
     boolean isTooFar = false;
     int heldPoint = NOTHING_HELD;

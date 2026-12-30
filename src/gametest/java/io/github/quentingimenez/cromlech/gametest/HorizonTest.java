@@ -31,7 +31,14 @@ public class HorizonTest implements ModInitializer {
                 waitForPlayer(client);
             }
             owner.command("op " + owner.name());
-            Scenario.PREVIEW.play(() -> new PreviewScenario(owner, guest).play());
+            Scenario.PREVIEW.play(() -> {
+                PreviewScenario scenario = new PreviewScenario(owner, guest);
+                scenario.play();
+                scenario.prepareToLeave();
+                owner.reconnect();
+                waitForPlayer(owner);
+                scenario.comeBack();
+            });
             Cromlech.LOGGER.info("Horizon: every scenario passed");
             return 0;
         } catch (Throwable failure) {

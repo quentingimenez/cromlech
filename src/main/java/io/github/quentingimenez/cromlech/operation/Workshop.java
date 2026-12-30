@@ -111,7 +111,7 @@ public final class Workshop {
         Session session = this.session(player);
         session.mode = PreviewMode.BEFORE;
         session.heldPoint = Session.NOTHING_HELD;
-        session.isShown = true;
+        this.setShown(player, true);
         this.redraw(player);
         return project;
     }
@@ -165,7 +165,7 @@ public final class Workshop {
     public Project addPoint(ServerPlayer player, BlockPos pos) throws Refusal {
         Actor actor = Actor.of(player);
         Project project = this.currentOrNew(actor, player);
-        this.session(player.getUUID()).isShown = true;
+        this.setShown(player.getUUID(), true);
         return this.edit(actor, project.name(), Edit.addPoint(pos, player.level().dimension()));
     }
 
@@ -182,7 +182,7 @@ public final class Workshop {
         Project project = this.current(actor);
         this.checkEdit(actor, project);
         Session session = this.session(player.getUUID());
-        session.isShown = true;
+        this.setShown(player.getUUID(), true);
         if (session.heldPoint == Session.NOTHING_HELD) {
             int index = project.points().indexOf(pos);
             if (index < 0)
@@ -268,14 +268,14 @@ public final class Workshop {
         }
         Session session = this.session(player.getUUID());
         session.mode = mode;
-        session.isShown = true;
+        this.setShown(player.getUUID(), true);
         this.redraw(player.getUUID(), plan);
     }
 
     public void hide(ServerPlayer player) {
         Session session = this.session(player.getUUID());
         session.mode = PreviewMode.BEFORE;
-        session.isShown = false;
+        this.setShown(player.getUUID(), false);
         this.redraw(player.getUUID());
     }
 
@@ -283,6 +283,13 @@ public final class Workshop {
         PlayerSettings settings = this.store().settings(player.getUUID());
         this.store().setSettings(player.getUUID(), settings.withOutline(isAfter, style));
         this.redraw(player.getUUID());
+    }
+
+    /** Saved with the world: the player finds it like that when they come back. */
+    private void setShown(UUID player, boolean isShown) {
+        PlayerSettings settings = this.store().settings(player);
+        if (settings.isShown() != isShown)
+            this.store().setSettings(player, settings.withShown(isShown));
     }
 
     /** Draws again what an online player sees. */
@@ -297,7 +304,7 @@ public final class Workshop {
         Session session = this.session(id);
         PlayerSettings settings = this.store().settings(id);
         Project project = settings.project().map(this.store()::get).orElse(null);
-        if (!session.isShown || project == null || !Actor.of(player).canSee(project)
+        if (!settings.isShown() || project == null || !Actor.of(player).canSee(project)
                 || !project.dimension().equals(player.level().dimension())) {
             Previews.clear(player);
             return;

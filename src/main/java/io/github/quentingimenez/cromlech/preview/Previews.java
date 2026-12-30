@@ -59,9 +59,9 @@ public final class Previews {
                 addHalo(drawing, plan, project.removed(), settings.before().color());
                 addHalo(drawing, plan, project.added(), DyeColor.LIME);
             }
-            addOutline(drawing, plan.outlineBefore(), settings.before());
+            addOutline(drawing, plan.outlineBefore(), settings.before(), Drawing.THIN);
             if (!project.motion().equals(Motion.NONE))
-                addOutline(drawing, plan.outlineAfter(), settings.after());
+                addOutline(drawing, plan.outlineAfter(), settings.after(), Drawing.THICK);
         }
         drawing.show(player);
         DRAWINGS.put(player.getUUID(), drawing);
@@ -84,9 +84,9 @@ public final class Previews {
         }, Paint.of(color));
     }
 
-    private static void addOutline(Drawing drawing, List<Segment> lines, OutlineStyle style) {
+    private static void addOutline(Drawing drawing, List<Segment> lines, OutlineStyle style, float thickness) {
         if (style.isShown())
-            drawing.addLines(lines.size() > Drawing.MOST_LINES ? box(lines) : lines, style.color());
+            drawing.addLines(lines.size() > Drawing.MOST_LINES ? box(lines) : lines, style.color(), thickness);
     }
 
     private static List<Segment> box(List<Segment> lines) {

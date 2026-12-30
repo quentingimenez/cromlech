@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.gametest;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
+import net.fabricmc.fabric.api.client.gametest.v1.world.TestWorldSave;
 
 /** Plays the scenarios with the game of Mojang: ./gradlew runClientGameTest */
 public class JavaClientTest implements FabricClientGameTest {
@@ -13,9 +14,17 @@ public class JavaClientTest implements FabricClientGameTest {
     public void runTest(ClientGameTestContext context) {
         context.getInput().resizeWindow(1280, 720);
         Scenario.PREVIEW.play(() -> {
+            TestWorldSave save;
             try (TestSingleplayerContext world = context.worldBuilder()
                     .adjustSettings(settings -> settings.setAllowCommands(true)).create()) {
-                new PreviewScenario(new JavaGameClient(context, world), null).play();
+                PreviewScenario scenario = new PreviewScenario(new JavaGameClient(context, world), null);
+                scenario.play();
+                scenario.prepareToLeave();
+                save = world.getWorldSave();
+            }
+            // The server stopped too
+            try (TestSingleplayerContext world = save.open()) {
+                new PreviewScenario(new JavaGameClient(context, world), null).comeBack();
             }
         });
     }

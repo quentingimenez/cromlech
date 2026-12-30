@@ -27,6 +27,7 @@ public class Cromlech implements ModInitializer {
         Wand.initialize();
         CommandRegistrationCallback.EVENT
                 .register((dispatcher, registryAccess, environment) -> CromlechCommand.register(dispatcher));
+        ServerPlayerEvents.JOIN.register(player -> Workshop.of(player.level().getServer()).arrive(player));
         ServerPlayConnectionEvents.DISCONNECT.register((connection, server) -> {
             Workshop.of(server).leave(connection.player);
             Wand.forget(connection.player);

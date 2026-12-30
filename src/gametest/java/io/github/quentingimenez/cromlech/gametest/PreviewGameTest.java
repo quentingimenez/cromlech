@@ -289,4 +289,48 @@ public class PreviewGameTest {
         Viewer.leave(viewer);
         helper.succeed();
     }
+
+    /** Moved along one side, both outlines have lines at the same place: with the same faces, they would flicker. */
+    @GameTest
+    public void outlinesHaveNoFaceInCommon(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        BlockPos stone = new BlockPos(3, 1, 5);
+        helper.setBlock(stone, Blocks.STONE);
+        viewer.box(stone, stone.above());
+        viewer.edit(Edit.move(new BlockPos(0, 0, -1), false));
+        Set<Float> before = viewer.thicknessOf(Blocks.CONCRETE.red());
+        Set<Float> after = viewer.thicknessOf(Blocks.CONCRETE.lime());
+        helper.assertTrue(before.size() == 1 && after.size() == 1, "Lines of " + before + " and " + after);
+        float gap = (after.iterator().next() - before.iterator().next()) / 2;
+        // Less than that is not seen from far away
+        helper.assertTrue(gap > 0.015, "Only " + gap + " between them");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** What was shown when the player left is shown again, without the building, and what was hidden stays hidden. */
+    @GameTest
+    public void comingBackShowsItAgain(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int drawn = Previews.countDrawn(viewer.player);
+        helper.assertTrue(drawn > 0, "Nothing drawn");
+        look(viewer, PreviewMode.AFTER);
+        viewer.disconnect();
+        helper.assertTrue(Previews.countDrawn(viewer.player) == 0, "Still drawn for somebody who left");
+
+        Viewer back = viewer.comeBack();
+        helper.assertTrue(Previews.countDrawn(back.player) == drawn,
+                "Once back, " + Previews.countDrawn(back.player) + " drawn and not " + drawn);
+        helper.assertTrue(back.workshop().mode(back.player.getUUID()) == PreviewMode.BEFORE,
+                "The building is not real: it is not shown to somebody who arrives");
+
+        back.workshop().hide(back.player);
+        back.disconnect();
+        Viewer hidden = back.comeBack();
+        helper.assertTrue(Previews.countDrawn(hidden.player) == 0, "It was hidden");
+        look(hidden, PreviewMode.BEFORE);
+        helper.assertTrue(Previews.countDrawn(hidden.player) == drawn, "It cannot be shown again");
+        Viewer.leave(hidden);
+        helper.succeed();
+    }
 }

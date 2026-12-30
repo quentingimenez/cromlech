@@ -41,7 +41,9 @@ final class Drawing {
     private static final float PANEL_LEFT = 0.05f;
     private static final float PANEL_HEIGHT = 0.25f;
 
-    private static final float THICKNESS = 0.08f;
+    /** The lines of the outlines before and after are often at the same place: with the same faces, they flicker. */
+    static final float THIN = 0.08f;
+    static final float THICK = 0.12f;
     private static final float VIEW_RANGE = 6;
     private static final Vector3f STONE = new Vector3f(0.4f, 1.1f, 0.3f);
 
@@ -59,14 +61,14 @@ final class Drawing {
         holder.addElement(element);
     }
 
-    void addLines(List<Segment> lines, DyeColor color) {
+    void addLines(List<Segment> lines, DyeColor color, float thickness) {
         for (Segment line : lines) {
             Cell from = line.from();
             Cell length = line.to().minus(from);
             BlockDisplayElement beam = new BlockDisplayElement(Blocks.CONCRETE.pick(color).defaultBlockState());
-            beam.setScale(new Vector3f(length.x() + THICKNESS, length.y() + THICKNESS, length.z() + THICKNESS));
+            beam.setScale(new Vector3f(length.x() + thickness, length.y() + thickness, length.z() + thickness));
             // Around the edge, half out of the blocks
-            beam.setTranslation(new Vector3f(-THICKNESS / 2));
+            beam.setTranslation(new Vector3f(-thickness / 2));
             this.add(beam, from.x(), from.y(), from.z());
         }
     }

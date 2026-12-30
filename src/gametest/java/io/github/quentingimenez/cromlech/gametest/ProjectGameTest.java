@@ -232,7 +232,7 @@ public class ProjectGameTest {
         JsonElement saved = Project.CODEC.encodeStart(JsonOps.INSTANCE, project).getOrThrow();
         helper.assertTrue(Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow().equals(project),
                 "Not the same once read: " + saved);
-        PlayerSettings settings = new PlayerSettings(Optional.of("full"), new OutlineStyle(false, DyeColor.PINK),
+        PlayerSettings settings = new PlayerSettings(Optional.of("full"), false, new OutlineStyle(false, DyeColor.PINK),
                 new OutlineStyle(true, DyeColor.BLACK));
         JsonElement savedSettings = PlayerSettings.CODEC.encodeStart(JsonOps.INSTANCE, settings).getOrThrow();
         helper.assertTrue(PlayerSettings.CODEC.parse(JsonOps.INSTANCE, savedSettings).getOrThrow().equals(settings),
