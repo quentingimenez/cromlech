@@ -53,6 +53,17 @@ interface GameClient {
     /** The button to use a block. */
     void use();
 
+    /** The button to attack, held that long. */
+    void attack(int ticks);
+
+    /** Turns the wheel by one step, away from the player when it is up. */
+    void turnWheel(boolean isUp);
+
+    void sneak(boolean isDown);
+
+    /** How many wands this game shows in the hotbar. */
+    int countWands();
+
     /** The key to swap hands. */
     void swapHands();
 }

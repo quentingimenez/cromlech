@@ -11,11 +11,14 @@ import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Project;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
+import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.component.DataComponents;
@@ -30,33 +33,47 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
+import org.jetbrains.annotations.Nullable;
 
 /** The tool to choose blocks with. It is an item of the game with a mark: without the mod it is only a rod. */
 public final class Wand {
     private static final String MARK = "cromlech_wand";
     // The game repeats a click while the button is held
     private static final int TICKS_BETWEEN_CLICKS = 5;
-    private static final Map<UUID, Integer> LAST_CLICKS = new HashMap<>();
+    private static final Map<UUID, Integer> LAST_USES = new HashMap<>();
+    private static final Map<UUID, Attacked> ATTACKED = new HashMap<>();
 
     private Wand() {
     }
 
-    /** What a click does. */
-    @FunctionalInterface
-    private interface Click {
-        Component apply(Workshop workshop, ServerPlayer player, BlockPos pos) throws Refusal;
+    /** The block under the attack button, and when the game last said that the button is down. */
+    private record Attacked(BlockPos pos, int tick, boolean isDone) {
+        boolean isStillHeld(int now) {
+            return now >= tick && now - tick < TICKS_BETWEEN_CLICKS;
+        }
     }
 
     public static void initialize() {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (isHeldBy(player) && hand == InteractionHand.MAIN_HAND)
-                return click(player, hit.getBlockPos(), player.isShiftKeyDown() ? Wand::holdOrPut : Wand::addPoint);
+                return use(player, hit.getBlockPos());
             return protect(player, hit.getBlockPos());
         });
+        UseItemCallback.EVENT.register((player, level, hand) -> isHeldBy(player) && hand == InteractionHand.MAIN_HAND
+                ? use(player, null)
+                : InteractionResult.PASS);
+        // Whoever is in front of the wand is not touched: it is a click in the air
+        UseEntityCallback.EVENT.register((player, level, hand, entity,
+                hit) -> isHeldBy(player) ? InteractionResult.FAIL : InteractionResult.PASS);
+        AttackEntityCallback.EVENT.register((player, level, hand, entity,
+                hit) -> isHeldBy(player) ? InteractionResult.FAIL : InteractionResult.PASS);
         AttackBlockCallback.EVENT.register((player, level, hand, pos, side) -> {
-            if (isHeldBy(player))
-                return click(player, pos, player.isShiftKeyDown() ? Wand::toggleBlock : Wand::removePoint);
-            return protect(player, pos);
+            if (!isHeldBy(player))
+                return protect(player, pos);
+            if (level.isClientSide())
+                return InteractionResult.SUCCESS;
+            startAttack(player, pos.immutable());
+            return InteractionResult.FAIL;
         });
     }
 
@@ -69,7 +86,7 @@ public final class Wand {
         wand.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         wand.set(DataComponents.MAX_STACK_SIZE, 1);
         wand.set(DataComponents.LORE, new ItemLore(
-                List.of(line("use"), line("attack"), line("sneak_use"), line("sneak_attack"), line("swap"))));
+                Stream.of("use", "attack", "sneak_use", "sneak_attack", "use_air", "swap").map(Wand::line).toList()));
         return wand;
     }
 
@@ -86,19 +103,73 @@ public final class Wand {
         return isWand(player.getMainHandItem());
     }
 
-    private static InteractionResult click(Player clicking, BlockPos pos, Click action) {
+    private static int now(Player player) {
+        return player.level().getServer().getTickCount();
+    }
+
+    /** A use of the wand on a block, or in the air. */
+    private static InteractionResult use(Player clicking, @Nullable BlockPos pos) {
         // Alone in their world, the mod is also in the game of the player: success sends the click to the server
         if (clicking.level().isClientSide())
             return InteractionResult.SUCCESS;
         if (clicking instanceof ServerPlayer player && isNewClick(player))
-            tell(player, () -> action.apply(Workshop.of(player.level().getServer()), player, pos.immutable()));
+            tell(player, () -> {
+                if (Carrying.isCarrying(player))
+                    return Carrying.put(player);
+                if (pos == null)
+                    return Carrying.take(player);
+                Workshop workshop = Workshop.of(player.level().getServer());
+                return player.isShiftKeyDown()
+                        ? holdOrPut(workshop, player, pos.immutable())
+                        : addPoint(workshop, player, pos.immutable());
+            });
         return InteractionResult.FAIL;
     }
 
+    // The game says again that the button is held, and says a click on a block twice: on the block, then in the air
     private static boolean isNewClick(ServerPlayer player) {
-        int now = player.level().getServer().getTickCount();
-        Integer last = LAST_CLICKS.put(player.getUUID(), now);
+        int now = now(player);
+        Integer last = LAST_USES.put(player.getUUID(), now);
         return last == null || now - last >= TICKS_BETWEEN_CLICKS || now < last;
+    }
+
+    /** The game says it again and again while the button is held. */
+    private static void startAttack(Player player, BlockPos pos) {
+        Attacked last = ATTACKED.get(player.getUUID());
+        int now = now(player);
+        if (last == null || !last.isStillHeld(now))
+            ATTACKED.put(player.getUUID(), new Attacked(pos, now, false));
+    }
+
+    /**
+     * The attack button was pressed, on whatever it is. In the air, the game says it once for each click. On a block,
+     * it says it after the block, then at each tick while the button is held.
+     */
+    public static void onPunch(ServerPlayer player) {
+        Attacked attacked = ATTACKED.get(player.getUUID());
+        int now = now(player);
+        BlockPos pos = null;
+        if (attacked != null && attacked.isStillHeld(now)) {
+            ATTACKED.put(player.getUUID(), new Attacked(attacked.pos(), now, true));
+            if (attacked.isDone())
+                return;
+            pos = attacked.pos();
+        }
+        if (isHeldBy(player))
+            punch(player, pos);
+    }
+
+    private static void punch(ServerPlayer player, @Nullable BlockPos pos) {
+        tell(player, () -> {
+            if (Carrying.isCarrying(player))
+                return Carrying.putBack(player);
+            Workshop workshop = Workshop.of(player.level().getServer());
+            if (!player.isShiftKeyDown())
+                return removePoint(workshop, player);
+            if (pos == null)
+                throw new Refusal("no_block_there");
+            return toggleBlock(workshop, player, pos);
+        });
     }
 
     /** Something to do for a player, and what to tell them. */
@@ -121,7 +192,7 @@ public final class Wand {
         return Component.translatable("cromlech.point.added", project.points().size(), pos.toShortString());
     }
 
-    private static Component removePoint(Workshop workshop, ServerPlayer player, BlockPos pos) throws Refusal {
+    private static Component removePoint(Workshop workshop, ServerPlayer player) throws Refusal {
         Actor actor = Actor.of(player);
         int left = workshop.edit(actor, workshop.current(actor).name(), Edit.removeLastPoint()).points().size();
         return Component.translatable("cromlech.point.removed", left + 1);
@@ -171,6 +242,8 @@ public final class Wand {
     }
 
     public static void forget(ServerPlayer player) {
-        LAST_CLICKS.remove(player.getUUID());
+        LAST_USES.remove(player.getUUID());
+        ATTACKED.remove(player.getUUID());
+        Carrying.forget(player);
     }
 }

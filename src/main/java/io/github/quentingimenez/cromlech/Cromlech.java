@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech;
 
 import io.github.quentingimenez.cromlech.command.CromlechCommand;
 import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.tool.Carrying;
 import io.github.quentingimenez.cromlech.tool.Wand;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -35,6 +36,7 @@ public class Cromlech implements ModInitializer {
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL
                 .register((player, from, to) -> Workshop.of(to.getServer()).arrive(player));
         ServerTickEvents.END_SERVER_TICK.register(server -> {
+            server.getPlayerList().getPlayers().forEach(Carrying::tick);
             if (server.getTickCount() % TICKS_PER_SECOND == 0)
                 Workshop.of(server).tick();
         });

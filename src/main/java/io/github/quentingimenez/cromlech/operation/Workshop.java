@@ -132,24 +132,31 @@ public final class Workshop {
     public Project edit(Actor actor, String name, Edit edit) throws Refusal {
         Project project = this.get(actor, name);
         this.checkEdit(actor, project);
-        Project changed = edit.apply(project);
+        return this.replace(project, edit.apply(project), null);
+    }
+
+    private Project replace(Project project, Project changed, @Nullable Plan known) {
         if (changed.equals(project))
             return project;
         this.store().put(changed);
-        for (ServerPlayer player : this.watching(name)) {
+        for (ServerPlayer player : this.watching(project.name())) {
             Session session = this.session(player.getUUID());
             if (session.heldPoint >= changed.points().size())
                 session.heldPoint = Session.NOTHING_HELD;
-            this.redraw(player.getUUID());
+            this.redraw(player.getUUID(), known);
         }
         return changed;
     }
 
     public Plan plan(Project project) throws Refusal {
+        return Plan.of(project, this.level(project), LARGEST_VOLUME);
+    }
+
+    private ServerLevel level(Project project) throws Refusal {
         ServerLevel level = server.getLevel(project.dimension());
         if (level == null)
             throw new Refusal("no_such_dimension", project.dimension().identifier().toString());
-        return Plan.of(project, level, LARGEST_VOLUME);
+        return level;
     }
 
     // --- The wand
@@ -193,13 +200,47 @@ public final class Workshop {
         return 0;
     }
 
+    /** The project of the player, when it can be pushed around: it is theirs, and whole. */
+    public Project checkMovable(ServerPlayer player) throws Refusal {
+        Actor actor = Actor.of(player);
+        Project project = this.current(actor);
+        this.checkEdit(actor, project);
+        this.plan(project);
+        return project;
+    }
+
+    /** Moves what the player sees: the frame before, the building after. */
+    public Project push(ServerPlayer player, BlockPos by) throws Refusal {
+        Actor actor = Actor.of(player);
+        Project project = this.current(actor);
+        this.checkEdit(actor, project);
+        Edit edit = this.mode(player.getUUID()) == PreviewMode.BEFORE
+                ? Edit.moveFrame(by)
+                : Edit.move(by, project.isCopy());
+        Project changed = edit.apply(project);
+        // A refusal comes before any change: the preview would otherwise go back to before
+        return this.replace(project, changed, this.plan(changed));
+    }
+
+    /** Undoes what was pushed. */
+    public void putBack(ServerPlayer player, Project before) throws Refusal {
+        this.edit(Actor.of(player), before.name(), Edit.putBack(before));
+    }
+
     /** Takes a block in the selection when it is out, and the other way round. */
     public boolean toggleBlock(ServerPlayer player, BlockPos pos) throws Refusal {
         Actor actor = Actor.of(player);
         Project project = this.current(actor);
-        boolean isIn = this.plan(project).selection().cells().contains(Content.cell(pos));
-        this.edit(actor, project.name(), Edit.chooseBlock(pos, !isIn));
+        boolean isIn = this.isChosen(project, pos);
+        // Back to what the shape says: nothing to remember, and nothing to draw
+        Edit forget = Edit.forgetBlock(pos);
+        boolean isEnough = this.isChosen(forget.apply(project), pos) != isIn;
+        this.edit(actor, project.name(), isEnough ? forget : Edit.chooseBlock(pos, !isIn));
         return !isIn;
+    }
+
+    private boolean isChosen(Project project, BlockPos pos) throws Refusal {
+        return Selection.of(project, this.level(project), LARGEST_VOLUME).cells().contains(Content.cell(pos));
     }
 
     // --- What each player sees

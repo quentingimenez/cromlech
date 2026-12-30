@@ -3,12 +3,14 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
+import io.github.quentingimenez.cromlech.tool.Wand;
 import java.nio.file.Path;
 import java.util.function.Function;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.entity.player.Inventory;
 
 /** The game of Mojang, with the tests of Fabric. */
 record JavaGameClient(ClientGameTestContext context, TestSingleplayerContext world, String name) implements GameClient {
@@ -39,6 +41,36 @@ record JavaGameClient(ClientGameTestContext context, TestSingleplayerContext wor
     @Override
     public void use() {
         context.getInput().pressKey(options -> options.keyUse);
+    }
+
+    @Override
+    public void attack(int ticks) {
+        context.getInput().holdKeyFor(options -> options.keyAttack, ticks);
+    }
+
+    @Override
+    public void turnWheel(boolean isUp) {
+        context.getInput().scroll(isUp ? 1 : -1);
+    }
+
+    @Override
+    public void sneak(boolean isDown) {
+        if (isDown)
+            context.getInput().holdKey(options -> options.keyShift);
+        else
+            context.getInput().releaseKey(options -> options.keyShift);
+    }
+
+    @Override
+    public int countWands() {
+        return context.computeOnClient(client -> {
+            int count = 0;
+            for (int slot = 0; slot < Inventory.getSelectionSize(); slot++) {
+                if (Wand.isWand(client.player.getInventory().getItem(slot)))
+                    count++;
+            }
+            return count;
+        });
     }
 
     @Override

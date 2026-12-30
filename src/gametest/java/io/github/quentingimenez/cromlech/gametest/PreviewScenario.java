@@ -4,7 +4,9 @@
 package io.github.quentingimenez.cromlech.gametest;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.project.Project;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +21,9 @@ final class PreviewScenario {
     private static final BlockPos BY = new BlockPos(1, 0, -4);
     /** Outside, in front of the house. */
     private static final String PLACE = " 10.5 -60 20.5 158 -5";
+
+    /** In ticks. The game repeats a click on a block while the button is held. */
+    private static final int LONG_CLICK = 13;
 
     private final GameClient owner;
     private final @Nullable GameClient guest;
@@ -77,6 +82,80 @@ final class PreviewScenario {
         owner.waitTicks(10);
     }
 
+    private Project project() {
+        return owner.askServer(server -> Workshop.of(server).store().all().iterator().next());
+    }
+
+    private void checkSame(String when, Object seen, Object wanted) {
+        if (!seen.equals(wanted))
+            failed.add(when + ": " + seen + " and not " + wanted);
+    }
+
+    /** Clicks and wheel with nothing in front of the player, who looks north. */
+    private void playInTheAir() {
+        List<BlockPos> points = this.project().points();
+        owner.attack(LONG_CLICK);
+        owner.waitTicks(10);
+        checkSame("left click in the air", this.project().points(), points.subList(0, 2));
+        owner.type("cromlech point 6 -60 7");
+
+        owner.use();
+        owner.waitTicks(10);
+        checkSame("wands while carrying", owner.countWands(), 9);
+        this.turnWheel(true, 2);
+        checkSame("frame pushed", this.project().points(), points.stream().map(pos -> pos.north(2)).toList());
+        this.pictures("1_pushed");
+        this.turnWheel(false, 1);
+        checkSame("frame pulled", this.project().points(), points.stream().map(BlockPos::north).toList());
+        owner.attack(LONG_CLICK);
+        owner.waitTicks(10);
+        checkSame("frame put back", this.project().points(), points);
+        checkSame("wands after", owner.countWands(), 1);
+    }
+
+    private void turnWheel(boolean isUp, int steps) {
+        for (int i = 0; i < steps; i++) {
+            owner.turnWheel(isUp);
+            owner.waitTicks(10);
+        }
+    }
+
+    private void pushTheHouse() {
+        Motion before = this.project().motion();
+        owner.use();
+        owner.waitTicks(10);
+        this.turnWheel(true, 1);
+        check("house pushed", owner, CHEST.offset(BY).north(), "chest");
+        this.pictures("3_pushed");
+        this.turnWheel(false, 1);
+        owner.use();
+        owner.waitTicks(10);
+        checkSame("house put", this.project().motion(), before);
+        checkSame("wands after the house", owner.countWands(), 1);
+    }
+
+    /** A block of the roof, left out by hand, then taken again. */
+    private void leaveABlockOut() {
+        for (int out = 1; out >= 0; out--) {
+            owner.command("tp " + owner.name() + " 3.5 -55 3.5 0 90");
+            owner.waitTicks(20);
+            owner.sneak(true);
+            owner.waitTicks(5);
+            owner.attack(LONG_CLICK);
+            owner.waitTicks(5);
+            owner.sneak(false);
+            owner.waitTicks(5);
+            checkSame("blocks left out", this.project().removed().size(), out);
+            if (out == 1) {
+                owner.command("tp " + owner.name() + " 3.5 -51 11.5 180 35");
+                owner.command("setblock 3 -52 11 barrier");
+                this.pictures("1_left_out");
+                owner.command("setblock 3 -52 11 air");
+            }
+        }
+        this.goBack();
+    }
+
     private void goBack() {
         owner.command("tp " + owner.name() + PLACE);
         if (guest != null)
@@ -106,6 +185,8 @@ final class PreviewScenario {
         if (points != 3)
             failed.add(points + " points and not 3: the wand does not work");
         this.pictures("1_selection");
+        this.playInTheAir();
+        this.leaveABlockOut();
         owner.type("cromlech move 1 0 -4");
         this.pictures("2_before");
         checkBefore("moved");
@@ -113,6 +194,8 @@ final class PreviewScenario {
         owner.swapHands();
         this.pictures("3_after");
         checkAfter("F key");
+        this.pushTheHouse();
+        checkAfter("house put");
 
         // Real changes, alone then many at once
         owner.command("setblock 2 -60 5 chest[facing=east]");

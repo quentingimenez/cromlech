@@ -219,6 +219,15 @@ public final class CromlechCommand {
                                     IntegerArgument.getInteger(context, "y"), IntegerArgument.getInteger(context, "z")),
                                     isCopy)))))));
         }
+        LiteralArgumentBuilder<CommandSourceStack> frame = literal("frame")
+                .requires(CromlechPermission.USE.toRequirement());
+        for (Direction direction : Direction.values())
+            frame.then(literal(direction.getSerializedName())
+                    .executes(run((workshop, player, context) -> moveFrame(workshop, player, direction, 1)))
+                    .then(argument("blocks", IntegerArgument.integer(1, FURTHEST_MOVE))
+                            .executes(run((workshop, player, context) -> moveFrame(workshop, player, direction,
+                                    IntegerArgument.getInteger(context, "blocks"))))));
+        root.then(frame);
         root.then(literal("rotate").requires(CromlechPermission.USE.toRequirement()).then(turn("90", 1))
                 .then(turn("180", 2)).then(turn("270", 3)));
         root.then(literal("mirror").requires(CromlechPermission.USE.toRequirement())
@@ -240,6 +249,13 @@ public final class CromlechCommand {
     private static Component move(Workshop workshop, ServerPlayer player, Direction direction, int blocks,
             boolean isCopy) throws Refusal {
         return move(workshop, player, BlockPos.ZERO.relative(direction, blocks), isCopy);
+    }
+
+    private static Component moveFrame(Workshop workshop, ServerPlayer player, Direction direction, int blocks)
+            throws Refusal {
+        BlockPos by = BlockPos.ZERO.relative(direction, blocks);
+        edit(workshop, player, Edit.moveFrame(by));
+        return text("frame.moved", by.getX(), by.getY(), by.getZ());
     }
 
     private static Component move(Workshop workshop, ServerPlayer player, BlockPos by, boolean isCopy) throws Refusal {

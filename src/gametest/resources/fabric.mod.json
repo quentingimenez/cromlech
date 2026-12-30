@@ -12,6 +12,7 @@
       "io.github.quentingimenez.cromlech.gametest.CommandGameTest",
       "io.github.quentingimenez.cromlech.gametest.PreviewGameTest",
       "io.github.quentingimenez.cromlech.gametest.ProjectGameTest",
+      "io.github.quentingimenez.cromlech.gametest.WandGameTest",
       "io.github.quentingimenez.cromlech.gametest.WorldGameTest"
     ],
     "fabric-client-gametest": [

@@ -28,6 +28,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.DyeColor;
@@ -240,8 +241,8 @@ public class ProjectGameTest {
     }
 
     private static void attack(Viewer viewer, BlockPos relative) {
-        viewer.player.gameMode.handleBlockBreakAction(viewer.helper.absolutePos(relative),
-                ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, Direction.UP, viewer.level().getMaxY(), 0);
+        WandGameTest.attack(viewer, relative);
+        viewer.player.connection.handlePunch(ServerboundPunchPacket.INSTANCE);
     }
 
     private static int points(Viewer viewer) {

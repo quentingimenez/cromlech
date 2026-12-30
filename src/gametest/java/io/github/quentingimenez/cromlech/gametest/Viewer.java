@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.gametest;
 
 import com.mojang.authlib.GameProfile;
+import eu.pb4.polymer.virtualentity.api.data.DisplayEntityData;
 import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Refusal;
@@ -34,9 +35,11 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundContainerSetContentPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
@@ -46,6 +49,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.entity.Relative;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -53,6 +58,7 @@ import org.jetbrains.annotations.Nullable;
 
 /** A player whose game is only what it was told: it shows what they really see. */
 final class Viewer {
+    private static final int FIRST_HOTBAR_SLOT = 36;
     private static int count = 0;
 
     final ServerPlayer player;
@@ -60,6 +66,7 @@ final class Viewer {
     /** The blocks this game was told about, which are not always the real ones. */
     private final Map<BlockPos, BlockState> blocks = new HashMap<>();
     private final Map<BlockPos, CompoundTag> contents = new HashMap<>();
+    private final Map<Integer, ItemStack> hotbar = new HashMap<>();
     private final List<Packet<?>> packets = new ArrayList<>();
 
     private Viewer(GameTestHelper helper, GameType mode) {
@@ -134,6 +141,11 @@ final class Viewer {
             case ClientboundSectionBlocksUpdatePacket update ->
                 update.runUpdates((pos, state) -> this.see(pos.immutable(), state));
             case ClientboundBlockEntityDataPacket data -> contents.put(data.getPos(), data.getTag());
+            case ClientboundSetPlayerInventoryPacket item -> hotbar.put(item.slot(), item.contents());
+            case ClientboundContainerSetContentPacket all when all.containerId() == 0 -> {
+                for (int slot = 0; slot < Inventory.getSelectionSize(); slot++)
+                    hotbar.put(slot, all.items().get(FIRST_HOTBAR_SLOT + slot));
+            }
             default -> {
             }
         }
@@ -164,6 +176,10 @@ final class Viewer {
         return contents.get(helper.absolutePos(relative));
     }
 
+    ItemStack seesInSlot(int slot) {
+        return hotbar.getOrDefault(slot, player.getInventory().getItem(slot));
+    }
+
     boolean wasToldAbout(BlockPos relative) {
         return blocks.containsKey(helper.absolutePos(relative));
     }
@@ -176,6 +192,15 @@ final class Viewer {
                 data.packedItems().stream().map(item -> item.value()).filter(BlockState.class::isInstance)
                         .map(BlockState.class::cast).forEach(states::add);
         return states;
+    }
+
+    /** How many panels of a color were shown since the packets were forgotten, whatever their opacity. */
+    long countPanels(int color) {
+        return packets.stream().filter(ClientboundSetEntityDataPacket.class::isInstance)
+                .flatMap(packet -> ((ClientboundSetEntityDataPacket) packet).packedItems().stream())
+                .filter(item -> item.id() == DisplayEntityData.Text.BACKGROUND.id()
+                        && item.value() instanceof Integer argb && (argb & 0xFFFFFF) == color)
+                .count();
     }
 
     /** The names of the texts told since the packets were forgotten. */

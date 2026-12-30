@@ -119,6 +119,28 @@ final class HorizonGameClient implements GameClient, AutoCloseable {
     }
 
     @Override
+    public void attack(int ticks) {
+        ask("mouse", "left", "down");
+        ask("wait", ticks);
+        ask("mouse", "left", "up");
+    }
+
+    @Override
+    public void turnWheel(boolean isUp) {
+        ask("scroll-at", 200, 100, isUp ? 1 : -1);
+    }
+
+    @Override
+    public void sneak(boolean isDown) {
+        ask("key", "shift", isDown ? "down" : "up");
+    }
+
+    @Override
+    public int countWands() {
+        return ask("inventory").get("hotbar").toString().split("cromlech_wand", -1).length - 1;
+    }
+
+    @Override
     public void swapHands() {
         ask("key", "f", "tap");
     }

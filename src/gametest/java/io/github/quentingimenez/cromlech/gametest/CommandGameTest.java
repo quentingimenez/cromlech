@@ -69,6 +69,11 @@ public class CommandGameTest {
                 "Wrong motion: " + project(viewer).motion());
         helper.assertFalse(project(viewer).isCopy(), "It is a copy");
 
+        types(viewer, "frame up 2", "frame.moved");
+        helper.assertTrue(project(viewer).points().getFirst().equals(helper.absolutePos(stone.above(2))),
+                "The frame did not move");
+        types(viewer, "frame down 2", "frame.moved");
+
         types(viewer, "after", "look.after");
         helper.assertTrue(viewer.sees(stone).isAir(), "Not after");
         types(viewer, "changes", "look.changes");

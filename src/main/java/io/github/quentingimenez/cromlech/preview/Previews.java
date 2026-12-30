@@ -11,6 +11,7 @@ import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.project.OutlineStyle;
 import io.github.quentingimenez.cromlech.project.PlayerSettings;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.world.Content;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,10 +20,12 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.DyeColor;
 import org.jetbrains.annotations.Nullable;
 
 /** What each player sees of the projects, which nobody else sees. */
@@ -47,12 +50,24 @@ public final class Previews {
         for (int i = 0; i < project.points().size(); i++)
             drawing.addPoint(project.points().get(i), i + 1, i == heldPoint);
         if (plan != null) {
+            // The other views show it with the blocks themselves
+            if (mode == PreviewMode.BEFORE) {
+                addHalo(drawing, plan, project.removed(), settings.before().color());
+                addHalo(drawing, plan, project.added(), DyeColor.LIME);
+            }
             addOutline(drawing, plan.outlineBefore(), settings.before());
             if (!project.motion().equals(Motion.NONE))
                 addOutline(drawing, plan.outlineAfter(), settings.after());
         }
         drawing.show(player);
         DRAWINGS.put(player.getUUID(), drawing);
+    }
+
+    private static void addHalo(Drawing drawing, Plan plan, List<BlockPos> blocks, DyeColor color) {
+        drawing.addHalo(blocks.stream().map(Content::cell).collect(Collectors.toSet()), cell -> {
+            BlockPos pos = Content.pos(cell);
+            return plan.level().isLoaded(pos) && plan.level().getBlockState(pos).isSolidRender();
+        }, Paint.of(color));
     }
 
     private static void addOutline(Drawing drawing, List<Segment> lines, OutlineStyle style) {

@@ -9,6 +9,7 @@ import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.BlockFilter;
+import io.github.quentingimenez.cromlech.world.Content;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -123,6 +124,15 @@ public interface Edit {
         };
     }
 
+    /** Lets the shape decide for a block again. */
+    static Edit forgetBlock(BlockPos pos) {
+        return project -> project.withExceptions(without(project.added(), pos), without(project.removed(), pos));
+    }
+
+    private static List<BlockPos> without(List<BlockPos> list, BlockPos pos) {
+        return list.stream().filter(other -> !other.equals(pos)).toList();
+    }
+
     /** Takes a block in, or leaves it out, whatever the shape says. */
     static Edit chooseBlock(BlockPos pos, boolean isIn) {
         return project -> {
@@ -135,6 +145,34 @@ public interface Edit {
                 throw new Refusal("too_many_exceptions", MOST_EXCEPTIONS);
             return project.withExceptions(added, removed);
         };
+    }
+
+    /** Moves the frame, not the blocks: other ones are chosen. */
+    static Edit moveFrame(BlockPos by) {
+        return project -> {
+            for (BlockPos point : project.points())
+                checkInReach(Content.cell(point.offset(by)));
+            return project.withPoints(moved(project.points(), by))
+                    .withHeight(project.height()
+                            .map(height -> new Height(height.bottom() + by.getY(), height.top() + by.getY())))
+                    .withExceptions(moved(project.added(), by), moved(project.removed(), by));
+        };
+    }
+
+    private static List<BlockPos> moved(List<BlockPos> list, BlockPos by) {
+        return list.stream().map(pos -> pos.offset(by)).toList();
+    }
+
+    /** Puts the frame and the building back where they were. */
+    static Edit putBack(Project before) {
+        return project -> project.withPoints(before.points()).withHeight(before.height())
+                .withExceptions(before.added(), before.removed()).withMotion(before.motion(), project.isCopy());
+    }
+
+    private static void checkInReach(Cell cell) throws Refusal {
+        if (Math.abs((long) cell.x()) > FURTHEST || Math.abs((long) cell.y()) > FURTHEST
+                || Math.abs((long) cell.z()) > FURTHEST)
+            throw new Refusal("out_of_world");
     }
 
     static Edit move(BlockPos by, boolean isCopy) {
@@ -156,10 +194,7 @@ public interface Edit {
     private static Edit motion(UnaryOperator<Motion> change, Optional<Boolean> isCopy) {
         return project -> {
             Motion motion = change.apply(project.motion());
-            Cell shift = motion.shift();
-            if (Math.abs((long) shift.x()) > FURTHEST || Math.abs((long) shift.y()) > FURTHEST
-                    || Math.abs((long) shift.z()) > FURTHEST)
-                throw new Refusal("out_of_world");
+            checkInReach(motion.shift());
             return project.withMotion(motion, isCopy.orElse(project.isCopy()));
         };
     }
