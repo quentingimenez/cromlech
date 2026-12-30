@@ -75,11 +75,12 @@
   "cromlech.refusal.no_point_here": "Il n'y a pas de point ici",
   "cromlech.refusal.needs_flight": "Il faut pouvoir voler : passez en créatif ou en spectateur",
   "cromlech.refusal.no_room": "Votre inventaire est plein",
-  "cromlech.wand.use_air": "Clic droit dans le vide : prendre ce que vous voyez, la molette le pousse",
+  "cromlech.wand.use_air": "Clic droit dans le vide, ou n'importe où en vue « après » : prendre ce que vous voyez, la molette le pousse",
   "cromlech.frame.moved": "Cadre déplacé de %s %s %s",
   "cromlech.carry.frame": "Cadre pris. Molette : pousser où vous regardez, clic droit : poser, clic gauche : annuler",
   "cromlech.carry.building": "Bâtiment pris. Molette : pousser où vous regardez, clic droit : poser, clic gauche : annuler",
   "cromlech.carry.put": "Posé ici",
   "cromlech.carry.back": "Remis où il était",
-  "cromlech.refusal.no_block_there": "Il n'y a pas de bloc ici"
+  "cromlech.refusal.no_block_there": "Il n'y a pas de bloc ici",
+  "cromlech.refusal.only_before": "Les points et les blocs se choisissent en vue « avant » : touche F"
 }

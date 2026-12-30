@@ -5,6 +5,9 @@ package io.github.quentingimenez.cromlech.gametest;
 
 import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.operation.Actor;
+import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Project;
 import java.util.ArrayList;
@@ -12,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
 
@@ -113,6 +117,36 @@ final class PreviewScenario {
         checkSame("wands after", owner.countWands(), 1);
     }
 
+    /** The light around a corner of the roof, a block of its edge and one of a wall, from two places. */
+    private void leaveTheEdgeOut() {
+        List<BlockPos> blocks = List.of(new BlockPos(6, -56, 6), new BlockPos(3, -56, 6), new BlockPos(1, -58, 6));
+        this.choose(blocks, false);
+        owner.command("setblock 10 -54 12 barrier");
+        owner.command("tp " + owner.name() + " 10.5 -53 12.5 140 25");
+        this.pictures("1_edge_above");
+        owner.command("setblock 10 -54 12 air");
+        owner.command("tp " + owner.name() + " 8.5 -60 13.5 155 -15");
+        this.pictures("1_edge_below");
+        this.choose(blocks, true);
+        this.goBack();
+    }
+
+    private void choose(List<BlockPos> blocks, boolean isIn) {
+        owner.onServer(server -> {
+            try {
+                for (BlockPos block : blocks)
+                    Workshop.of(server).edit(Actor.of(owner.player(server)), this.projectName(server),
+                            isIn ? Edit.forgetBlock(block) : Edit.chooseBlock(block, false));
+            } catch (Refusal refusal) {
+                throw new AssertionError(refusal);
+            }
+        });
+    }
+
+    private String projectName(MinecraftServer server) {
+        return Workshop.of(server).store().all().iterator().next().name();
+    }
+
     private void turnWheel(boolean isUp, int steps) {
         for (int i = 0; i < steps; i++) {
             owner.turnWheel(isUp);
@@ -120,8 +154,12 @@ final class PreviewScenario {
         }
     }
 
+    /** The house is right in front of the player: the click is on it. */
     private void pushTheHouse() {
         Motion before = this.project().motion();
+        List<BlockPos> points = this.project().points();
+        owner.command("tp " + owner.name() + " 5.5 -60 7.5 180 0");
+        owner.waitTicks(20);
         owner.use();
         owner.waitTicks(10);
         this.turnWheel(true, 1);
@@ -132,6 +170,8 @@ final class PreviewScenario {
         owner.waitTicks(10);
         checkSame("house put", this.project().motion(), before);
         checkSame("wands after the house", owner.countWands(), 1);
+        checkSame("points after the house", this.project().points(), points);
+        this.goBack();
     }
 
     /** A block of the roof, left out by hand, then taken again. */
@@ -164,7 +204,9 @@ final class PreviewScenario {
     }
 
     void play() {
-        for (String command : List.of("gamerule advance_time false", "gamerule spawn_mobs false", "time set 6000",
+        // The chat would hide the pictures
+        for (String command : List.of("gamerule send_command_feedback false", "gamerule advance_time false",
+                "gamerule spawn_mobs false", "time set 6000",
                 // Grass under a block turns into dirt
                 "gamerule random_tick_speed 0", "fill 0 -60 0 6 -56 6 oak_planks hollow",
                 "fill 0 -60 0 0 -57 0 oak_log", "setblock 3 -60 6 oak_door[half=lower,facing=south]",
@@ -187,6 +229,7 @@ final class PreviewScenario {
         this.pictures("1_selection");
         this.playInTheAir();
         this.leaveABlockOut();
+        this.leaveTheEdgeOut();
         owner.type("cromlech move 1 0 -4");
         this.pictures("2_before");
         checkBefore("moved");

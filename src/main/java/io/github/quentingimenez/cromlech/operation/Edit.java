@@ -59,6 +59,8 @@ public interface Edit {
     static Edit removePoint(int index) {
         return project -> {
             checkPoint(project, index);
+            if (project.points().size() == 1)
+                return clearPoints().apply(project);
             return project.withPoints(points -> {
                 points.remove(index);
                 return points;
@@ -89,8 +91,10 @@ public interface Edit {
     }
 
     /** Starts the selection again. What was chosen block by block only made sense with it. */
+    /** Without any point, what was decided for the last selection is over. What is ignored everywhere stays. */
     static Edit clearPoints() {
-        return project -> project.withPoints(List.of()).withExceptions(List.of(), List.of());
+        return project -> project.withPoints(List.of()).withExceptions(List.of(), List.of())
+                .withHeight(Optional.empty()).withMotion(Motion.NONE, false);
     }
 
     static Edit shape(ShapeKind kind) {

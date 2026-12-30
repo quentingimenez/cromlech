@@ -3,6 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
+import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.preview.Paint;
 import io.github.quentingimenez.cromlech.project.Height;
@@ -30,6 +31,8 @@ import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** The wand without a block in front of it: every packet is one the game of a player sends. */
 public class WandGameTest {
@@ -340,5 +343,63 @@ public class WandGameTest {
                     "The blocks chosen by hand did not follow");
             Viewer.leave(viewer);
         }).thenSucceed();
+    }
+
+    /** What was decided for a building is not for the next one. */
+    @GameTest
+    public void newSelectionForgetsTheLastOne(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.ignore("minecraft:dirt"));
+        viewer.edit(Edit.height(Optional.of(new Height(0, 5))));
+        viewer.edit(Edit.chooseBlock(helper.absolutePos(STONE), false));
+        viewer.edit(Edit.chooseBlock(helper.absolutePos(STONE.west()), true));
+        viewer.edit(Edit.move(new BlockPos(0, 0, -5), true));
+        punch(viewer);
+        helper.assertFalse(project(viewer).motion().equals(Motion.NONE), "One point is still there");
+        punch(viewer);
+
+        viewer.edit(Edit.addPoint(helper.absolutePos(STONE.east()), helper.getLevel().dimension()));
+        Project project = project(viewer);
+        helper.assertTrue(project.motion().equals(Motion.NONE) && !project.isCopy(), "Still moved: " + project);
+        helper.assertTrue(project.removed().isEmpty() && project.added().isEmpty(), "Old blocks: " + project);
+        helper.assertTrue(project.height().isEmpty(), "Old height: " + project);
+        helper.assertTrue(project.ignored().contains("minecraft:dirt"), "What is ignored everywhere is lost");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The building is often in front of the player: a click on it takes it too. */
+    @GameTest(maxTicks = 100)
+    public void afterIsOnlyForTheBuilding(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Project before = project(viewer);
+        swap(viewer);
+        helper.startSequence().thenExecute(() -> {
+            useBlock(viewer, STONE);
+            helper.assertTrue(Wand.isWand(viewer.seesInSlot(5)), "The building is not taken");
+            slot(viewer, 8);
+        }).thenIdle(A_WHILE).thenExecute(() -> {
+            useBlock(viewer, STONE);
+            assertShift(viewer, new BlockPos(0, 0, -1));
+            helper.assertTrue(project(viewer).points().equals(before.points()), "The points changed");
+        }).thenIdle(A_WHILE).thenExecute(() -> {
+            for (boolean isSneaking : new boolean[]{false, true}) {
+                viewer.player.setShiftKeyDown(isSneaking);
+                Project now = project(viewer);
+                viewer.forgetPackets();
+                punch(viewer);
+                helper.assertTrue(viewer.told().equals(List.of("cromlech.refusal.only_before")),
+                        "Told " + viewer.told());
+                helper.assertTrue(project(viewer).equals(now), "The selection changed");
+            }
+            Viewer.leave(viewer);
+        }).thenSucceed();
+    }
+
+    private static void useBlock(Viewer viewer, BlockPos relative) {
+        BlockPos pos = viewer.helper.absolutePos(relative);
+        viewer.player.absSnapRotationTo(NORTH, 0);
+        viewer.player.gameMode.useItemOn(viewer.player, viewer.level(), viewer.player.getMainHandItem(),
+                InteractionHand.MAIN_HAND, new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false));
     }
 }

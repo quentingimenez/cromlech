@@ -3,7 +3,9 @@
 */
 package io.github.quentingimenez.cromlech.preview;
 
+import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Column;
+import io.github.quentingimenez.cromlech.core.Halo;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
 import io.github.quentingimenez.cromlech.core.Segment;
@@ -24,8 +26,10 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.Block;
 import org.jetbrains.annotations.Nullable;
 
 /** What each player sees of the projects, which nobody else sees. */
@@ -64,9 +68,19 @@ public final class Previews {
     }
 
     private static void addHalo(Drawing drawing, Plan plan, List<BlockPos> blocks, DyeColor color) {
-        drawing.addHalo(blocks.stream().map(Content::cell).collect(Collectors.toSet()), cell -> {
-            BlockPos pos = Content.pos(cell);
-            return plan.level().isLoaded(pos) && plan.level().getBlockState(pos).isSolidRender();
+        ServerLevel level = plan.level();
+        drawing.addHalo(blocks.stream().map(Content::cell).collect(Collectors.toSet()), new Halo.World() {
+            @Override
+            public boolean isOpaque(Cell cell) {
+                BlockPos pos = Content.pos(cell);
+                return level.isLoaded(pos) && level.getBlockState(pos).isSolidRender();
+            }
+
+            @Override
+            public boolean isFull(Cell cell) {
+                BlockPos pos = Content.pos(cell);
+                return level.isLoaded(pos) && Block.isShapeFullBlock(level.getBlockState(pos).getShape(level, pos));
+            }
         }, Paint.of(color));
     }
 

@@ -75,11 +75,12 @@
   "cromlech.refusal.no_point_here": "There is no point here",
   "cromlech.refusal.needs_flight": "You must be able to fly: switch to creative or spectator mode",
   "cromlech.refusal.no_room": "Your inventory is full",
-  "cromlech.wand.use_air": "Right click in the air: take what you see, turn the wheel to push it",
+  "cromlech.wand.use_air": "Right click in the air, or anywhere in the view after: take what you see, turn the wheel to push it",
   "cromlech.frame.moved": "Frame moved by %s %s %s",
   "cromlech.carry.frame": "Frame taken. Wheel: push where you look, right click: put, left click: cancel",
   "cromlech.carry.building": "Building taken. Wheel: push where you look, right click: put, left click: cancel",
   "cromlech.carry.put": "Put here",
   "cromlech.carry.back": "Back where it was",
-  "cromlech.refusal.no_block_there": "There is no block there"
+  "cromlech.refusal.no_block_there": "There is no block there",
+  "cromlech.refusal.only_before": "Points and blocks are chosen in the view before: press F"
 }

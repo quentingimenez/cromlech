@@ -13,7 +13,6 @@ import io.github.quentingimenez.cromlech.core.Halo;
 import io.github.quentingimenez.cromlech.core.Segment;
 import java.util.List;
 import java.util.Set;
-import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
@@ -85,8 +84,8 @@ final class Drawing {
     }
 
     /** A light around blocks, which keep their own colors. */
-    void addHalo(Set<Cell> cells, Predicate<Cell> isOpaque, int color) {
-        for (Halo.Strip strip : Halo.around(cells, isOpaque, MOST_STRIPS)) {
+    void addHalo(Set<Cell> cells, Halo.World world, int color) {
+        for (Halo.Strip strip : Halo.around(cells, world, MOST_STRIPS)) {
             double fade = Math.pow(1 - strip.distance(), FADING);
             this.addStrip(strip, color | (int) (fade * BRIGHTEST) << 24);
         }
@@ -94,32 +93,19 @@ final class Drawing {
 
     /** The background of a text is the only thing of the game with any color and any opacity. */
     private void addStrip(Halo.Strip strip, int color) {
+        float width = (float) strip.width() / PANEL_WIDTH;
+        Vector3f right = vector(strip.right());
+        Vector3f front = vector(strip.front());
         TextDisplayElement panel = new TextDisplayElement(Component.literal(" "));
         panel.setBackground(color);
-        Halo.Plane plane = strip.plane();
-        Vector3f front = new Vector3f().setComponent(plane.axis(), plane.isUp() ? 1 : -1);
-        Vector3f u = new Vector3f().setComponent((plane.axis() + 1) % 3, 1);
-        Vector3f v = new Vector3f().setComponent((plane.axis() + 2) % 3, 1);
-        float fromU = strip.fromU() / (float) Halo.PARTS;
-        float toU = strip.toU() / (float) Halo.PARTS;
-        float fromV = strip.fromV() / (float) Halo.PARTS;
-        float toV = strip.toV() / (float) Halo.PARTS;
-        if (plane.isUp())
-            this.addPanel(panel, front, u, fromU, toU, v, fromV, toV, plane.layer());
-        else
-            // Seen from the other side, so that its right and its top are swapped
-            this.addPanel(panel, front, v, fromV, toV, u, fromU, toU, plane.layer());
+        panel.setLeftRotation(new Quaternionf().setFromNormalized(new Matrix3f(right, vector(strip.up()), front)));
+        panel.setScale(new Vector3f(width, (float) strip.height() / PANEL_HEIGHT, 1));
+        panel.setTranslation(front.mul(ABOVE).fma(width * PANEL_LEFT, right));
+        this.add(panel, strip.corner().x(), strip.corner().y(), strip.corner().z());
     }
 
-    private void addPanel(TextDisplayElement panel, Vector3f front, Vector3f right, float left, float toRight,
-            Vector3f up, float bottom, float top, int layer) {
-        float width = (toRight - left) / PANEL_WIDTH;
-        // The entity is near its panel: it is not shown from too far away from itself
-        Vector3f place = new Vector3f(front).absolute().mul(layer).fma(left, right).fma(bottom, up);
-        panel.setLeftRotation(new Quaternionf().setFromNormalized(new Matrix3f(right, up, front)));
-        panel.setScale(new Vector3f(width, (top - bottom) / PANEL_HEIGHT, 1));
-        panel.setTranslation(new Vector3f(front).mul(ABOVE).fma(width * PANEL_LEFT, right));
-        this.add(panel, place.x, place.y, place.z);
+    private static Vector3f vector(Halo.Spot spot) {
+        return new Vector3f((float) spot.x(), (float) spot.y(), (float) spot.z());
     }
 
     void show(ServerPlayer player) {

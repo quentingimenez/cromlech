@@ -116,9 +116,10 @@ public final class Wand {
             tell(player, () -> {
                 if (Carrying.isCarrying(player))
                     return Carrying.put(player);
-                if (pos == null)
-                    return Carrying.take(player);
                 Workshop workshop = Workshop.of(player.level().getServer());
+                // After, the building is what the player sees: it is often what they click on
+                if (pos == null || workshop.mode(player.getUUID()) != PreviewMode.BEFORE)
+                    return Carrying.take(player);
                 return player.isShiftKeyDown()
                         ? holdOrPut(workshop, player, pos.immutable())
                         : addPoint(workshop, player, pos.immutable());
@@ -164,6 +165,8 @@ public final class Wand {
             if (Carrying.isCarrying(player))
                 return Carrying.putBack(player);
             Workshop workshop = Workshop.of(player.level().getServer());
+            if (workshop.mode(player.getUUID()) != PreviewMode.BEFORE)
+                throw new Refusal("only_before");
             if (!player.isShiftKeyDown())
                 return removePoint(workshop, player);
             if (pos == null)
