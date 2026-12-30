@@ -1,0 +1,252 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.gametest;
+
+import com.mojang.authlib.GameProfile;
+import io.github.quentingimenez.cromlech.operation.Actor;
+import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Refusal;
+import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.project.Project;
+import io.netty.channel.ChannelFutureListener;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import net.fabricmc.fabric.api.networking.v1.context.PacketContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.CommonListenerCookie;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.world.entity.Relative;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
+
+/** A player whose game is only what it was told: it shows what they really see. */
+final class Viewer {
+    private static int count = 0;
+
+    final ServerPlayer player;
+    final GameTestHelper helper;
+    /** The blocks this game was told about, which are not always the real ones. */
+    private final Map<BlockPos, BlockState> blocks = new HashMap<>();
+    private final Map<BlockPos, CompoundTag> contents = new HashMap<>();
+    private final List<Packet<?>> packets = new ArrayList<>();
+
+    private Viewer(GameTestHelper helper, GameType mode) {
+        this.helper = helper;
+        MinecraftServer server = helper.getLevel().getServer();
+        CommonListenerCookie cookie = CommonListenerCookie
+                .createInitial(new GameProfile(UUID.randomUUID(), "viewer" + ++count), false);
+        this.player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
+        Connection connection = new Connection(PacketFlow.SERVERBOUND) {
+            @Override
+            public void send(Packet<?> packet, @Nullable ChannelFutureListener listener, boolean flush) {
+                Viewer.this.receive(packet);
+            }
+        };
+        new EmbeddedChannel(connection);
+        // Done while logging in
+        connection.getPacketContext().set((PacketContext.Key<GameProfile>) PacketContext.GAME_PROFILE,
+                cookie.gameProfile());
+        server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        player.setGameMode(mode);
+        player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
+        this.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 5, 4))));
+        this.forgetPackets();
+    }
+
+    /** Goes there, and tells the server like a real game does. */
+    void standAt(Vec3 place) {
+        this.forgetPackets();
+        player.teleportTo(level(), place.x, place.y, place.z, EnumSet.noneOf(Relative.class), 0, 0, true);
+        for (Packet<?> packet : List.copyOf(packets))
+            if (packet instanceof ClientboundPlayerPositionPacket position)
+                player.connection.handleAcceptTeleportPacket(
+                        new ServerboundAcceptTeleportationPacket(position.id(), place.x, place.y, place.z, 0, 0));
+    }
+
+    /** Somebody who builds: an operator who flies. */
+    static Viewer builder(GameTestHelper helper) {
+        Viewer viewer = new Viewer(helper, GameType.CREATIVE);
+        viewer.op();
+        return viewer;
+    }
+
+    static Viewer visitor(GameTestHelper helper, GameType mode) {
+        return new Viewer(helper, mode);
+    }
+
+    void op() {
+        helper.getLevel().getServer().getPlayerList().op(player.nameAndId(),
+                Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
+    }
+
+    void deop() {
+        helper.getLevel().getServer().getPlayerList().deop(player.nameAndId());
+    }
+
+    /** Ends the test and leaves nothing behind. */
+    static void leave(Viewer... viewers) {
+        for (Viewer viewer : viewers) {
+            Workshop workshop = viewer.workshop();
+            for (Project project : List.copyOf(workshop.store().all()))
+                if (project.owner().equals(viewer.player.getUUID()))
+                    workshop.store().remove(project.name());
+            viewer.deop();
+            viewer.helper.getLevel().getServer().getPlayerList().remove(viewer.player);
+        }
+    }
+
+    private void receive(Packet<?> packet) {
+        switch (packet) {
+            case ClientboundBundlePacket bundle -> bundle.subPackets().forEach(this::receive);
+            case ClientboundBlockUpdatePacket update -> this.see(update.getPos(), update.getBlockState());
+            case ClientboundSectionBlocksUpdatePacket update ->
+                update.runUpdates((pos, state) -> this.see(pos.immutable(), state));
+            case ClientboundBlockEntityDataPacket data -> contents.put(data.getPos(), data.getTag());
+            default -> {
+            }
+        }
+        packets.add(packet);
+    }
+
+    private void see(BlockPos pos, BlockState state) {
+        blocks.put(pos, state);
+        contents.remove(pos);
+    }
+
+    void forgetPackets() {
+        packets.clear();
+    }
+
+    List<Packet<?>> packets() {
+        return packets;
+    }
+
+    /** The block this player sees there. */
+    BlockState sees(BlockPos relative) {
+        BlockPos pos = helper.absolutePos(relative);
+        return blocks.getOrDefault(pos, helper.getLevel().getBlockState(pos));
+    }
+
+    @Nullable
+    CompoundTag seesInside(BlockPos relative) {
+        return contents.get(helper.absolutePos(relative));
+    }
+
+    boolean wasToldAbout(BlockPos relative) {
+        return blocks.containsKey(helper.absolutePos(relative));
+    }
+
+    /** The blocks used to draw what was sent since the packets were forgotten. */
+    Set<BlockState> drawnWith() {
+        Set<BlockState> states = new HashSet<>();
+        for (Packet<?> packet : packets)
+            if (packet instanceof ClientboundSetEntityDataPacket data)
+                data.packedItems().stream().map(item -> item.value()).filter(BlockState.class::isInstance)
+                        .map(BlockState.class::cast).forEach(states::add);
+        return states;
+    }
+
+    /** The names of the texts told since the packets were forgotten. */
+    List<String> told() {
+        List<String> keys = new ArrayList<>();
+        for (Packet<?> packet : packets)
+            if (packet instanceof ClientboundSystemChatPacket chat)
+                // A refusal is inside an empty text
+                Stream.concat(Stream.of(chat.content()), chat.content().getSiblings().stream())
+                        .map(Component::getContents).filter(TranslatableContents.class::isInstance)
+                        .forEach(text -> keys.add(((TranslatableContents) text).getKey()));
+        return keys;
+    }
+
+    Workshop workshop() {
+        return Workshop.of(helper.getLevel().getServer());
+    }
+
+    Actor actor() {
+        return Actor.of(player);
+    }
+
+    ServerLevel level() {
+        return helper.getLevel();
+    }
+
+    /** Types a command, and gives the texts it answers. */
+    List<String> types(String command) {
+        this.forgetPackets();
+        level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), command);
+        return this.told();
+    }
+
+    /** Something which must not be refused. */
+    @FunctionalInterface
+    interface Allowed<T> {
+        T run() throws Refusal;
+    }
+
+    <T> T can(Allowed<T> action) {
+        try {
+            return action.run();
+        } catch (Refusal refusal) {
+            throw helper.assertionException("Refused: " + refusal.getKey());
+        }
+    }
+
+    /** Checks the reason of a refusal. */
+    void cannot(String key, Allowed<?> action) {
+        try {
+            action.run();
+        } catch (Refusal refusal) {
+            helper.assertTrue(refusal.getKey().equals(key), "Refused because of " + refusal.getKey() + ", not " + key);
+            return;
+        }
+        throw helper.assertionException("Not refused: " + key);
+    }
+
+    /** A new project between two points. */
+    Project box(BlockPos one, BlockPos other) {
+        Project project = this.can(() -> this.workshop().create(this.actor(), null, level().dimension()));
+        this.edit(Edit.addPoint(helper.absolutePos(one), level().dimension()));
+        this.edit(Edit.addPoint(helper.absolutePos(other), level().dimension()));
+        return project;
+    }
+
+    Project edit(Edit edit) {
+        return this.can(() -> this.workshop().edit(this.actor(), this.workshop().current(this.actor()).name(), edit));
+    }
+
+    void withProject(Consumer<Project> check) {
+        check.accept(this.can(() -> this.workshop().current(this.actor())));
+    }
+}

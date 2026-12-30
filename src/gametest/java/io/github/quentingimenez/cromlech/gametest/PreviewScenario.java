@@ -1,0 +1,155 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.gametest;
+
+import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.operation.Workshop;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import org.jetbrains.annotations.Nullable;
+
+/** The owner moves a house and sees it moved. The guest, who is only there with two games, sees nothing of it. */
+final class PreviewScenario {
+    private static final BlockPos CHEST = new BlockPos(2, -60, 5);
+    private static final BlockPos BY = new BlockPos(1, 0, -4);
+    /** Outside, in front of the house. */
+    private static final String PLACE = " 10.5 -60 20.5 158 -5";
+
+    private final GameClient owner;
+    private final @Nullable GameClient guest;
+    private final List<String> failed = new ArrayList<>();
+
+    PreviewScenario(GameClient owner, @Nullable GameClient guest) {
+        this.owner = owner;
+        this.guest = guest;
+    }
+
+    private void check(String when, GameClient who, BlockPos pos, String wanted) {
+        String seen = who.sees(pos);
+        if (!seen.contains(wanted))
+            failed.add("%s: %s sees %s at %s and not %s".formatted(when, who == owner ? "owner" : "guest", seen,
+                    pos.toShortString(), wanted));
+    }
+
+    private void checkAfter(String when) {
+        check(when, owner, CHEST, "air");
+        check(when, owner, CHEST.offset(BY), "chest");
+        if (guest != null) {
+            check(when, guest, CHEST, "chest");
+            check(when, guest, new BlockPos(1, -60, -4), "air");
+        }
+    }
+
+    private void checkBefore(String when) {
+        check(when, owner, CHEST, "chest");
+        check(when, owner, new BlockPos(1, -60, -4), "air");
+    }
+
+    private void pictures(String name) {
+        owner.waitTicks(20);
+        owner.savePicture(name);
+        if (guest != null)
+            guest.savePicture(name);
+    }
+
+    private Map<String, String> world() {
+        return owner.askServer(server -> {
+            Map<String, String> all = new TreeMap<>();
+            for (BlockPos pos : BlockPos.betweenClosed(-3, -61, -8, 12, -50, 10)) {
+                BlockEntity holder = server.overworld().getBlockEntity(pos);
+                all.put(pos.toShortString(), server.overworld().getBlockState(pos)
+                        + (holder == null ? "" : holder.saveWithFullMetadata(server.registryAccess()).toString()));
+            }
+            return all;
+        });
+    }
+
+    /** Stands on a corner of the roof, looks at it and clicks. */
+    private void choose(int x, int z) {
+        owner.command("tp %s %s -55 %s 0 90".formatted(owner.name(), x + 0.5, z + 0.5));
+        owner.waitTicks(20);
+        owner.use();
+        owner.waitTicks(10);
+    }
+
+    private void goBack() {
+        owner.command("tp " + owner.name() + PLACE);
+        if (guest != null)
+            owner.command("tp " + guest.name() + " 15.5 -60 13.5 130 0");
+        owner.waitTicks(60);
+    }
+
+    void play() {
+        for (String command : List.of("gamerule advance_time false", "gamerule spawn_mobs false", "time set 6000",
+                // Grass under a block turns into dirt
+                "gamerule random_tick_speed 0", "fill 0 -60 0 6 -56 6 oak_planks hollow",
+                "fill 0 -60 0 0 -57 0 oak_log", "setblock 3 -60 6 oak_door[half=lower,facing=south]",
+                "setblock 3 -59 6 oak_door[half=upper,facing=south]", "setblock 6 -58 3 glass",
+                "setblock 2 -60 5 chest[facing=north]{Items:[{Slot:0b,id:\"diamond\",count:3}]}",
+                "setblock 1 -58 7 oak_wall_sign[facing=south]{front_text:{messages:[\"House\",\"\",\"\",\"\"]}}",
+                "setblock 4 -57 5 lantern", "gamemode creative @a"))
+            owner.command(command);
+        this.goBack();
+        Map<String, String> before = this.world();
+
+        owner.type("cromlech wand");
+        this.choose(0, 0);
+        this.choose(6, 6);
+        owner.type("cromlech point 6 -60 7");
+        this.goBack();
+        int points = owner.askServer(server -> Workshop.of(server).store().all().iterator().next().points().size());
+        if (points != 3)
+            failed.add(points + " points and not 3: the wand does not work");
+        this.pictures("1_selection");
+        owner.type("cromlech move 1 0 -4");
+        this.pictures("2_before");
+        checkBefore("moved");
+
+        owner.swapHands();
+        this.pictures("3_after");
+        checkAfter("F key");
+
+        // Real changes, alone then many at once
+        owner.command("setblock 2 -60 5 chest[facing=east]");
+        owner.command("fill 1 -60 1 1 -60 5 stone");
+        owner.waitTicks(20);
+        checkAfter("blocks changed");
+        owner.command("fill 1 -60 1 1 -60 5 oak_planks");
+        owner.command("setblock 2 -60 5 chest[facing=north]{Items:[{Slot:0b,id:\"diamond\",count:3}]}");
+
+        // The game forgets the place, and is told about it again
+        owner.command("tp " + owner.name() + " 2000 -40 2000");
+        owner.waitTicks(80);
+        this.goBack();
+        owner.waitTicks(40);
+        checkAfter("came back");
+
+        owner.type("cromlech changes");
+        this.pictures("4_changes");
+        check("changes", owner, CHEST, "stained_glass");
+        owner.type("cromlech outline before off");
+        owner.type("cromlech outline after magenta");
+        owner.type("cromlech after");
+        this.pictures("5_other_outline");
+
+        owner.swapHands();
+        owner.waitTicks(20);
+        checkBefore("F key again");
+        owner.type("cromlech hide");
+        this.pictures("6_hidden");
+        checkBefore("hidden");
+        Map<String, String> now = this.world();
+        now.forEach((pos, block) -> {
+            if (!block.equals(before.get(pos)))
+                failed.add("The world changed at " + pos + ": " + before.get(pos) + " is now " + block);
+        });
+        if (!failed.isEmpty())
+            throw new AssertionError(String.join("\n", failed));
+        Cromlech.LOGGER.info("Preview: every check passed");
+    }
+}

@@ -11,8 +11,7 @@ on:
       - src/gametest/java/**/*Client*.java
       - src/gametest/java/**/*Scenario*.java
       - src/gametest/java/**/HorizonTest.java
-      - src/gametest/java/**/Pictures.java
-  # The launcher of Horizon gives each new build to the players: one can break a menu with no change here.
+  # The launcher of Horizon gives each new build to the players: one can break a preview with no change here.
   # In the night of Europe, before anybody looks at the runs.
   schedule:
     - cron: "17 3 * * *"
@@ -31,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         client: [Horizon, ClientGameTest]
-        scenario: [mining, look]
+        scenario: [preview]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,8 +64,10 @@ jobs:
         with:
           name: pictures-${{ matrix.client }}-${{ matrix.scenario }}
           path: |
-            build/run/horizon/horizon/screenshots/
-            build/run/horizon/horizon/game.log
+            build/run/horizon/owner/screenshots/
+            build/run/horizon/owner/game.log
+            build/run/horizon/guest/screenshots/
+            build/run/horizon/guest/game.log
             build/run/horizon/logs/
             build/run/clientGameTest/screenshots/
             build/run/clientGameTest/logs/

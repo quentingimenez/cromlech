@@ -3,17 +3,41 @@
 */
 package io.github.quentingimenez.cromlech;
 
+import io.github.quentingimenez.cromlech.command.CromlechCommand;
+import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.tool.Wand;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class Cromlech implements ModInitializer {
     public static final String MOD_ID = "cromlech";
+    private static final int TICKS_PER_SECOND = 20;
     public static final Logger LOGGER = LoggerFactory.getLogger("Cromlech");
 
     @Override
     public void onInitialize() {
+        Wand.initialize();
+        CommandRegistrationCallback.EVENT
+                .register((dispatcher, registryAccess, environment) -> CromlechCommand.register(dispatcher));
+        ServerPlayConnectionEvents.DISCONNECT.register((connection, server) -> {
+            Workshop.of(server).leave(connection.player);
+            Wand.forget(connection.player);
+        });
+        ServerPlayerEvents.AFTER_RESPAWN
+                .register((old, player, isAlive) -> Workshop.of(player.level().getServer()).arrive(player));
+        ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL
+                .register((player, from, to) -> Workshop.of(to.getServer()).arrive(player));
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTickCount() % TICKS_PER_SECOND == 0)
+                Workshop.of(server).tick();
+        });
     }
 
     public static Identifier id(String name) {

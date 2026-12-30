@@ -26,6 +26,11 @@ record Piece(String name, int facing, String items) {
         }
 
         @Override
+        public boolean matches(Piece one, Piece other) {
+            return one.name.equals(other.name) && one.facing == other.facing;
+        }
+
+        @Override
         public Piece emptied(Piece piece) {
             return new Piece(piece.name, piece.facing, "");
         }

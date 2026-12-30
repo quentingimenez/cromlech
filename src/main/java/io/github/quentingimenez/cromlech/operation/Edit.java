@@ -1,0 +1,190 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.operation;
+
+import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.project.Height;
+import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ShapeKind;
+import io.github.quentingimenez.cromlech.world.BlockFilter;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
+import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.players.NameAndId;
+import net.minecraft.world.level.Level;
+
+/** One step of the work on a project. The commands, the wand, the menus and the programs all use these. */
+@FunctionalInterface
+public interface Edit {
+    int MOST_POINTS = 200;
+    int MOST_IGNORED = 50;
+    int MOST_EXCEPTIONS = 5000;
+    int MOST_GUESTS = 50;
+    /** The width of the world: no sum of two moves goes over the numbers of the game. */
+    int FURTHEST = 60_000_000;
+
+    Project apply(Project project) throws Refusal;
+
+    static Edit addPoint(BlockPos pos, ResourceKey<Level> dimension) {
+        return project -> {
+            if (project.points().size() >= MOST_POINTS)
+                throw new Refusal("too_many_points", MOST_POINTS);
+            if (project.points().contains(pos))
+                throw new Refusal("point_exists", pos.toShortString());
+            Project here = inDimension(project, dimension);
+            return here.withPoints(points -> with(points, pos));
+        };
+    }
+
+    // The first point tells where the project is
+    private static Project inDimension(Project project, ResourceKey<Level> dimension) throws Refusal {
+        if (project.points().isEmpty())
+            return project.withDimension(dimension);
+        if (!project.dimension().equals(dimension))
+            throw new Refusal("other_dimension", project.dimension().identifier().toString());
+        return project;
+    }
+
+    private static <T> List<T> with(List<T> list, T added) {
+        list.add(added);
+        return list;
+    }
+
+    static Edit removePoint(int index) {
+        return project -> {
+            checkPoint(project, index);
+            return project.withPoints(points -> {
+                points.remove(index);
+                return points;
+            });
+        };
+    }
+
+    static Edit removeLastPoint() {
+        return project -> removePoint(project.points().size() - 1).apply(project);
+    }
+
+    static Edit movePoint(int index, BlockPos pos, ResourceKey<Level> dimension) {
+        return project -> {
+            checkPoint(project, index);
+            int same = project.points().indexOf(pos);
+            if (same >= 0 && same != index)
+                throw new Refusal("point_exists", pos.toShortString());
+            return inDimension(project, dimension).withPoints(points -> {
+                points.set(index, pos);
+                return points;
+            });
+        };
+    }
+
+    private static void checkPoint(Project project, int index) throws Refusal {
+        if (index < 0 || index >= project.points().size())
+            throw new Refusal("no_such_point", index + 1);
+    }
+
+    /** Starts the selection again. What was chosen block by block only made sense with it. */
+    static Edit clearPoints() {
+        return project -> project.withPoints(List.of()).withExceptions(List.of(), List.of());
+    }
+
+    static Edit shape(ShapeKind kind) {
+        return project -> project.withKind(kind);
+    }
+
+    static Edit height(Optional<Height> height) {
+        return project -> project.withHeight(height);
+    }
+
+    static Edit ignore(String name) {
+        return project -> {
+            String block = BlockFilter.check(name);
+            if (project.ignored().contains(block))
+                return project;
+            if (project.ignored().size() >= MOST_IGNORED)
+                throw new Refusal("too_many_ignored", MOST_IGNORED);
+            return project.withIgnored(with(new ArrayList<>(project.ignored()), block));
+        };
+    }
+
+    static Edit stopIgnoring(String name) {
+        return project -> {
+            // Without a check: the block may not exist any more
+            String full = name.contains(":")
+                    ? name
+                    : name.startsWith("#") ? "#minecraft:" + name.substring(1) : "minecraft:" + name;
+            if (!project.ignored().contains(full))
+                throw new Refusal("not_ignored", full);
+            return project.withIgnored(project.ignored().stream().filter(other -> !other.equals(full)).toList());
+        };
+    }
+
+    /** Takes a block in, or leaves it out, whatever the shape says. */
+    static Edit chooseBlock(BlockPos pos, boolean isIn) {
+        return project -> {
+            List<BlockPos> added = new ArrayList<>(project.added());
+            List<BlockPos> removed = new ArrayList<>(project.removed());
+            added.remove(pos);
+            removed.remove(pos);
+            (isIn ? added : removed).add(pos);
+            if (added.size() + removed.size() > MOST_EXCEPTIONS)
+                throw new Refusal("too_many_exceptions", MOST_EXCEPTIONS);
+            return project.withExceptions(added, removed);
+        };
+    }
+
+    static Edit move(BlockPos by, boolean isCopy) {
+        return motion(motion -> motion.moved(new Cell(by.getX(), by.getY(), by.getZ())), Optional.of(isCopy));
+    }
+
+    static Edit turn(int quarters) {
+        return motion(motion -> motion.turned(quarters), Optional.empty());
+    }
+
+    static Edit mirror(boolean isEastWest) {
+        return motion(motion -> isEastWest ? motion.mirroredEastWest() : motion.mirroredNorthSouth(), Optional.empty());
+    }
+
+    static Edit resetMotion() {
+        return motion(motion -> Motion.NONE, Optional.of(false));
+    }
+
+    private static Edit motion(UnaryOperator<Motion> change, Optional<Boolean> isCopy) {
+        return project -> {
+            Motion motion = change.apply(project.motion());
+            Cell shift = motion.shift();
+            if (Math.abs((long) shift.x()) > FURTHEST || Math.abs((long) shift.y()) > FURTHEST
+                    || Math.abs((long) shift.z()) > FURTHEST)
+                throw new Refusal("out_of_world");
+            return project.withMotion(motion, isCopy.orElse(project.isCopy()));
+        };
+    }
+
+    static Edit healGround(boolean heals) {
+        return project -> project.withHealing(heals);
+    }
+
+    static Edit invite(NameAndId guest) {
+        return project -> {
+            if (project.isSeenBy(guest.id()))
+                throw new Refusal("already_invited", guest.name());
+            if (project.guests().size() >= MOST_GUESTS)
+                throw new Refusal("too_many_guests", MOST_GUESTS);
+            return project.withGuests(with(new ArrayList<>(project.guests()), guest));
+        };
+    }
+
+    static Edit uninvite(String name) {
+        return project -> {
+            List<NameAndId> left = project.guests().stream().filter(guest -> !guest.name().equalsIgnoreCase(name))
+                    .toList();
+            if (left.size() == project.guests().size())
+                throw new Refusal("not_invited", name);
+            return project.withGuests(left);
+        };
+    }
+}

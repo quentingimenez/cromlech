@@ -70,4 +70,9 @@ class MotionTest {
         return Combinators.combine(Arbitraries.integers().between(0, 3), Arbitraries.of(true, false), cells())
                 .as(Motion::new);
     }
+
+    @Test
+    void columnOfACellForgetsItsHeight() {
+        assertEquals(new Column(4, -6), new Cell(4, 5, -6).column());
+    }
 }

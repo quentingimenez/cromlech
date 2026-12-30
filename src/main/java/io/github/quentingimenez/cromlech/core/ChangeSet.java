@@ -36,8 +36,9 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
      * The blocks which are not those the plan was made with. What they hold may change at any time, and is left out.
      */
     public List<Cell> outdated(Palette<B> palette, Function<Cell, B> world) {
-        return changes.entrySet().stream().filter(entry -> !palette.emptied(entry.getValue().before())
-                .equals(palette.emptied(world.apply(entry.getKey())))).map(Map.Entry::getKey).toList();
+        return changes.entrySet().stream()
+                .filter(entry -> !palette.matches(entry.getValue().before(), world.apply(entry.getKey())))
+                .map(Map.Entry::getKey).toList();
     }
 
     /**

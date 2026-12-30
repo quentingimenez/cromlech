@@ -1,0 +1,51 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.operation;
+
+import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Column;
+import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.core.Outline;
+import io.github.quentingimenez.cromlech.core.Planner;
+import io.github.quentingimenez.cromlech.core.Segment;
+import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.WorldPalette;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.server.level.ServerLevel;
+
+/** A project with the world as it is now: what is chosen, and what would change. */
+public record Plan(Project project, ServerLevel level, Selection selection, Cell pivot, ChangeSet<Content> changes) {
+    public static Plan of(Project project, ServerLevel level, int largestVolume) throws Refusal {
+        Selection selection = Selection.of(project, level, largestVolume);
+        Cell pivot = selection.pivot();
+        Selection.checkLoaded(arrival(project.motion(), selection, pivot), level);
+        ChangeSet<Content> changes = Planner.plan(selection.cells(), pivot, project.motion(), project.isCopy(),
+                new WorldPalette(level), cell -> Content.read(level, Content.pos(cell)));
+        for (Cell cell : changes.changes().keySet())
+            if (level.isOutsideBuildHeight(cell.y()))
+                throw new Refusal("out_of_world");
+        return new Plan(project, level, selection, pivot, changes);
+    }
+
+    private static Set<Column> arrival(Motion motion, Selection selection, Cell pivot) {
+        Set<Column> columns = new HashSet<>();
+        for (Column column : selection.columns())
+            columns.add(motion.apply(column.at(0), pivot).column());
+        return columns;
+    }
+
+    public List<Segment> outlineBefore() {
+        return Outline.of(selection.columns(), selection.bottom(), selection.top());
+    }
+
+    public List<Segment> outlineAfter() {
+        Set<Column> columns = arrival(project.motion(), selection, pivot);
+        int up = project.motion().shift().y();
+        return Outline.of(columns, selection.bottom() + up, selection.top() + up);
+    }
+}

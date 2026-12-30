@@ -1,5 +1,5 @@
 // The scenarios of src/gametest, played with a real game: Horizon alone for a quick look, both games before a release.
-def scenarios = providers.gradleProperty("scenarios").getOrElse("mining,look")
+def scenarios = providers.gradleProperty("scenarios").getOrElse("preview")
 def horizonBuilds = new File(gradle.gradleUserHomeDir, "caches/cromlech-horizon")
 // Where prepareHorizon writes the folder of the newest build
 def horizonPath = file("build/horizon.txt")

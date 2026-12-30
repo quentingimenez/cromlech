@@ -1,1 +1,24 @@
-{"schemaVersion":1,"id":"cromlech-gametest","version":"1.0.0","name":"Cromlech game tests","environment":"*","depends":{"cromlech":"*"}}
+{
+  "schemaVersion": 1,
+  "id": "cromlech-gametest",
+  "version": "1.0.0",
+  "name": "Cromlech game tests",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "io.github.quentingimenez.cromlech.gametest.HorizonTest"
+    ],
+    "fabric-gametest": [
+      "io.github.quentingimenez.cromlech.gametest.CommandGameTest",
+      "io.github.quentingimenez.cromlech.gametest.PreviewGameTest",
+      "io.github.quentingimenez.cromlech.gametest.ProjectGameTest",
+      "io.github.quentingimenez.cromlech.gametest.WorldGameTest"
+    ],
+    "fabric-client-gametest": [
+      "io.github.quentingimenez.cromlech.gametest.JavaClientTest"
+    ]
+  },
+  "depends": {
+    "cromlech": "*"
+  }
+}

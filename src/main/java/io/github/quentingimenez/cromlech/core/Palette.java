@@ -12,6 +12,9 @@ public interface Palette<B> {
     /** The block as the building turns or is mirrored. */
     B turned(B block, Motion motion);
 
+    /** Whether both look the same: what they hold does not matter. */
+    boolean matches(B one, B other);
+
     /** The block without what it holds. */
     B emptied(B block);
 

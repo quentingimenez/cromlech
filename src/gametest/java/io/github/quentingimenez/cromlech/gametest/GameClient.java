@@ -1,0 +1,58 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.gametest;
+
+import java.nio.file.Path;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+
+/**
+ * A game played by a scenario, with one player in it. The scenarios are the same for the game of Mojang and for
+ * Horizon, the one of most players.
+ */
+interface GameClient {
+    <T> T askServer(Function<MinecraftServer, T> question);
+
+    default void onServer(Consumer<MinecraftServer> action) {
+        this.askServer(server -> {
+            action.accept(server);
+            return null;
+        });
+    }
+
+    /** The name of the player in this game. */
+    String name();
+
+    default ServerPlayer player(MinecraftServer server) {
+        return server.getPlayerList().getPlayerByName(this.name());
+    }
+
+    /** A command of the server. */
+    default void command(String command) {
+        this.onServer(
+                server -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command));
+    }
+
+    /** A command of the player. */
+    default void type(String command) {
+        this.onServer(server -> server.getCommands()
+                .performPrefixedCommand(this.player(server).createCommandSourceStack(), command));
+    }
+
+    void waitTicks(int ticks);
+
+    /** The block this game shows there, whatever the server knows. */
+    String sees(BlockPos pos);
+
+    Path savePicture(String name);
+
+    /** The button to use a block. */
+    void use();
+
+    /** The key to swap hands. */
+    void swapHands();
+}
