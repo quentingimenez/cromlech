@@ -1,0 +1,76 @@
+// The scenarios of src/gametest, played with a real game: Horizon alone for a quick look, both games before a release.
+def scenarios = providers.gradleProperty("scenarios").getOrElse("mining,look")
+def horizonBuilds = new File(gradle.gradleUserHomeDir, "caches/cromlech-horizon")
+// Where prepareHorizon writes the folder of the newest build
+def horizonPath = file("build/horizon.txt")
+def horizonRun = file("build/run/horizon")
+
+tasks.register("prepareHorizon", Exec) {
+	description = "Downloads the newest Horizon and the files of the game it needs, once for all the copies of the project."
+	commandLine "python3", "gradle/horizon.py", horizonBuilds, horizonPath
+}
+
+tasks.register("testHorizonScript", Exec) {
+	description = "Tests what gradle/horizon.py accepts as a build of Horizon."
+	group = "verification"
+	commandLine "python3", "-m", "unittest", "discover", "-s", "gradle", "-p", "*_test.py"
+}
+
+loom.runs {
+	horizon {
+		server()
+		source sourceSets.gametest
+		runDir "build/run/horizon"
+		property "cromlech.scenarios", scenarios
+		programArgs "nogui"
+	}
+	clientGameTest {
+		property "cromlech.scenarios", scenarios
+	}
+}
+
+// A game can stop without an error and without having played
+[runHorizon: horizonRun, runClientGameTest: file("build/run/clientGameTest")].each { task, folder ->
+	def passed = new File(folder, "passed.txt")
+	tasks.named(task) {
+		doFirst { passed.delete() }
+		doLast {
+			def missing = scenarios.split(",") - (passed.exists() ? passed.readLines() : [])
+			if (missing)
+				throw new GradleException("Not played to the end: ${missing.join(", ")}")
+		}
+	}
+}
+
+tasks.named("runHorizon") {
+	description = "Plays the scenarios with Horizon and takes pictures. Needs a screen."
+	dependsOn "prepareHorizon"
+	doFirst {
+		systemProperty "cromlech.horizon", horizonPath.text
+		delete horizonRun
+		horizonRun.mkdirs()
+		// Two copies of the project can play at the same time
+		def port = new ServerSocket(0).withCloseable { it.localPort }
+		new File(horizonRun, "eula.txt").text = "eula=true\n"
+		new File(horizonRun, "server.properties").text = """\
+			server-ip=127.0.0.1
+			server-port=${port}
+			online-mode=false
+			white-list=false
+			spawn-protection=0
+			difficulty=peaceful
+			level-type=minecraft\\:flat
+			generate-structures=false
+			view-distance=6
+			""".stripIndent()
+	}
+}
+
+tasks.register("clients") {
+	description = "Plays the scenarios with both games, Horizon and the one of Mojang: every release needs it."
+	group = "verification"
+	dependsOn "runHorizon", "runClientGameTest"
+}
+
+// Two games at once would slow each other down
+tasks.named("runClientGameTest") { mustRunAfter "runHorizon" }

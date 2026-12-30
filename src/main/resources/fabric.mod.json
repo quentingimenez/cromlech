@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "cromlech",
+  "version": "${version}",
+  "name": "Cromlech",
+  "description": "Outline a building, try a change that only you can see, compare before and after, then apply or undo it. Only the server needs the mod.",
+  "authors": [
+    "quentingimenez"
+  ],
+  "contact": {
+    "sources": "https://github.com/quentingimenez/cromlech",
+    "issues": "https://github.com/quentingimenez/cromlech/issues"
+  },
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": [
+      "io.github.quentingimenez.cromlech.Cromlech"
+    ]
+  },
+  "mixins": [
+    "cromlech.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "minecraft": ">=${minecraft_version}",
+    "java": ">=25"
+  }
+}
