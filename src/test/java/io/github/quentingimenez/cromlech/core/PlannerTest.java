@@ -1,0 +1,236 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.quentingimenez.cromlech.core.ChangeSet.Kind;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Combinators;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import org.junit.jupiter.api.Test;
+
+class PlannerTest {
+    private static final Motion EAST = Motion.NONE.moved(new Cell(1, 0, 0));
+    private static final Piece CHEST = new Piece("chest", 0, "3 diamonds");
+    private static final Piece PLANKS = Piece.of("planks");
+    private static final Piece STONE = Piece.of("stone");
+
+    private final Ground ground = new Ground();
+
+    private ChangeSet<Piece> plan(Set<Cell> selected, Motion motion, boolean isCopy) {
+        return Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, ground::get);
+    }
+
+    private static Cell at(int x) {
+        return new Cell(x, 0, 0);
+    }
+
+    @Test
+    void aMoveEmptiesOnlyWhatItLeaves() {
+        ground.set(at(0), PLANKS);
+        ground.set(at(1), CHEST);
+        ground.set(at(2), STONE);
+        ChangeSet<Piece> changes = plan(Set.of(at(0), at(1)), EAST, false);
+        assertEquals(Map.of(at(0), Kind.REMOVED, at(1), Kind.REPLACED, at(2), Kind.REPLACED), kinds(changes));
+        ground.apply(changes);
+        assertEquals(Map.of(at(1), PLANKS, at(2), CHEST), ground.copy());
+    }
+
+    private static Map<Cell, Kind> kinds(ChangeSet<Piece> changes) {
+        return changes.changes().keySet().stream()
+                .collect(java.util.stream.Collectors.toMap(cell -> cell, cell -> changes.kind(cell, Piece.PALETTE)));
+    }
+
+    @Test
+    void aCopyHoldsNothing() {
+        ground.set(at(0), CHEST);
+        ChangeSet<Piece> changes = plan(Set.of(at(0)), Motion.NONE.moved(new Cell(5, 0, 0)), true);
+        assertEquals(Map.of(at(5), Kind.ADDED), kinds(changes));
+        ground.apply(changes);
+        assertEquals(Map.of(at(0), CHEST, at(5), new Piece("chest", 0, "")), ground.copy());
+    }
+
+    @Test
+    void whatStaysTheSameIsNotAChange() {
+        ground.set(at(0), STONE);
+        ground.set(at(1), STONE);
+        assertEquals(Set.of(at(0), at(2)), plan(Set.of(at(0), at(1)), EAST, false).changes().keySet());
+        assertTrue(plan(Set.of(at(0), at(1)), Motion.NONE, false).changes().isEmpty());
+    }
+
+    @Test
+    void aRoomKeepsItsAir() {
+        // A closed room moved into a hill, and a block with nothing around it
+        Set<Cell> room = new HashSet<>();
+        for (int x = 0; x < 3; x++)
+            for (int y = 0; y < 3; y++)
+                for (int z = 0; z < 3; z++) {
+                    room.add(new Cell(x, y, z));
+                    ground.set(new Cell(x, y, z), x == 1 && y == 1 && z == 1 ? Piece.AIR : PLANKS);
+                    ground.set(new Cell(x + 10, y, z), STONE);
+                }
+        ground.apply(plan(room, Motion.NONE.moved(new Cell(10, 0, 0)), false));
+        assertEquals(Piece.AIR, ground.get(new Cell(11, 1, 1)));
+    }
+
+    @Test
+    void theAirAroundAWallDoesNotDigTheHill() {
+        ground.set(at(0), PLANKS);
+        ground.set(at(10), STONE);
+        ground.set(at(11), STONE);
+        ground.apply(plan(Set.of(at(0), at(1)), Motion.NONE.moved(new Cell(10, 0, 0)), false));
+        assertEquals(STONE, ground.get(at(11)));
+        assertEquals(PLANKS, ground.get(at(10)));
+    }
+
+    @Test
+    void aRoomOnTheGroundIsClosedByTheGround() {
+        // No floor in the selection: the ground under the room is not air
+        Set<Cell> room = Set.of(at(0), at(1), at(2));
+        ground.set(at(0), PLANKS);
+        ground.set(at(2), PLANKS);
+        for (Cell side : List.of(new Cell(1, -1, 0), new Cell(1, 1, 0), new Cell(1, 0, 1), new Cell(1, 0, -1)))
+            ground.set(side, STONE);
+        ground.set(at(11), STONE);
+        ground.apply(plan(room, Motion.NONE.moved(new Cell(10, 0, 0)), false));
+        assertEquals(Piece.AIR, ground.get(at(11)));
+    }
+
+    @Test
+    void airGetsOutThroughACorridor() {
+        // The end is open, the two other blocks of the corridor have walls all around
+        for (int x = 0; x < 2; x++)
+            for (Cell side : List.of(new Cell(x, -1, 0), new Cell(x, 1, 0), new Cell(x, 0, 1), new Cell(x, 0, -1)))
+                ground.set(side, STONE);
+        ground.set(at(-1), STONE);
+        for (int x = 10; x < 13; x++)
+            ground.set(at(x), STONE);
+        ChangeSet<Piece> changes = plan(Set.of(at(0), at(1), at(2)), Motion.NONE.moved(new Cell(10, 0, 0)), false);
+        assertEquals(Map.of(), changes.changes());
+    }
+
+    @Test
+    void undoBringsBackWhatTheChestHoldsNow() {
+        ground.set(at(0), CHEST);
+        ground.set(at(1), new Piece("barrel", 0, "10 apples"));
+        ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
+        ground.apply(done);
+        ground.set(at(1), new Piece("chest", 0, "1 diamond"));
+
+        ChangeSet<Piece> undone = done.undone(Piece.PALETTE, ground::get);
+        ground.apply(undone);
+        assertEquals(Map.of(at(0), new Piece("chest", 0, "1 diamond"), at(1), new Piece("barrel", 0, "10 apples")),
+                ground.copy());
+
+        // And the same way forward
+        ground.set(at(0), new Piece("chest", 0, "7 gold"));
+        ground.apply(undone.undone(Piece.PALETTE, ground::get));
+        assertEquals(Map.of(at(1), new Piece("chest", 0, "7 gold")), ground.copy());
+    }
+
+    @Test
+    void undoGivesBackAnEmptyChestWhenItWasBroken() {
+        ground.set(at(0), CHEST);
+        ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
+        ground.apply(done);
+        ground.set(at(1), Piece.AIR);
+        ground.apply(done.undone(Piece.PALETTE, ground::get));
+        assertEquals(Map.of(at(0), new Piece("chest", 0, "")), ground.copy());
+    }
+
+    @Test
+    void whatChangedSinceIsTold() {
+        ground.set(at(0), CHEST);
+        ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
+        assertEquals(List.of(), done.outdated(Piece.PALETTE, ground::get));
+        // What a chest holds is not a change: a furnace burns all the time
+        ground.set(at(0), new Piece("chest", 0, "nothing"));
+        assertEquals(List.of(), done.outdated(Piece.PALETTE, ground::get));
+        ground.set(at(1), STONE);
+        assertEquals(List.of(at(1)), done.outdated(Piece.PALETTE, ground::get));
+        ground.set(at(0), new Piece("chest", 1, "3 diamonds"));
+        assertEquals(Set.of(at(0), at(1)), new HashSet<>(done.outdated(Piece.PALETTE, ground::get)));
+    }
+
+    @Property
+    void undoGivesTheWorldBack(@ForAll("worlds") Map<Cell, Piece> world, @ForAll("cells") Set<Cell> selected,
+            @ForAll("motions") Motion motion, @ForAll boolean isCopy) {
+        Ground here = new Ground();
+        world.forEach(here::set);
+        Map<Cell, Piece> before = here.copy();
+        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, here::get);
+        here.apply(done);
+        Map<Cell, Piece> after = here.copy();
+        ChangeSet<Piece> undone = done.undone(Piece.PALETTE, here::get);
+        here.apply(undone);
+        assertEquals(before, here.copy());
+        here.apply(undone.undone(Piece.PALETTE, here::get));
+        assertEquals(after, here.copy());
+    }
+
+    @Property
+    void aMoveLosesAndAddsNothingButWhatItCovers(@ForAll("worlds") Map<Cell, Piece> world,
+            @ForAll("cells") Set<Cell> selected, @ForAll("motions") Motion motion) {
+        Ground here = new Ground();
+        world.forEach(here::set);
+        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, false, Piece.PALETTE, here::get);
+        for (Cell cell : selected)
+            if (!Piece.PALETTE.isAir(here.get(cell))) {
+                Cell target = motion.apply(cell, Cell.ZERO);
+                Piece wanted = Piece.PALETTE.turned(here.get(cell), motion);
+                assertEquals(wanted,
+                        done.changes().containsKey(target) ? done.changes().get(target).after() : here.get(target));
+            }
+        for (Cell cell : done.changes().keySet())
+            assertTrue(selected.contains(cell)
+                    || selected.stream().anyMatch(from -> motion.apply(from, Cell.ZERO).equals(cell)));
+        done.changes().forEach((cell, change) -> assertFalse(change.before().equals(change.after())));
+    }
+
+    @Property
+    void fourTurnsOfABuildingGiveItBack(@ForAll("worlds") Map<Cell, Piece> world) {
+        Ground here = new Ground();
+        world.forEach(here::set);
+        Map<Cell, Piece> before = here.copy();
+        Set<Cell> selected = new HashSet<>(before.keySet());
+        for (int i = 0; i < 4; i++) {
+            here.apply(Planner.plan(selected, Cell.ZERO, Motion.NONE.turned(1), false, Piece.PALETTE, here::get));
+            selected = new HashSet<>(here.copy().keySet());
+        }
+        assertEquals(before, here.copy());
+    }
+
+    @Provide
+    Arbitrary<Set<Cell>> cells() {
+        return cell().set().ofMaxSize(20);
+    }
+
+    @Provide
+    Arbitrary<Map<Cell, Piece>> worlds() {
+        Arbitrary<Piece> piece = Combinators.combine(Arbitraries.of("planks", "stone", "chest"),
+                Arbitraries.integers().between(0, 3), Arbitraries.of("", "3 diamonds", "bread")).as(Piece::new);
+        return Arbitraries.maps(cell(), piece).ofMaxSize(25);
+    }
+
+    @Provide
+    Arbitrary<Motion> motions() {
+        return Combinators.combine(Arbitraries.integers().between(0, 3), Arbitraries.of(true, false), cell())
+                .as(Motion::new);
+    }
+
+    private static Arbitrary<Cell> cell() {
+        Arbitrary<Integer> number = Arbitraries.integers().between(-2, 2);
+        return Combinators.combine(number, number, number).as(Cell::new);
+    }
+}

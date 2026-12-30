@@ -1,0 +1,47 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.core;
+
+/** A block of the tests: its name, the side it faces and what it holds. */
+record Piece(String name, int facing, String items) {
+    static final Piece AIR = new Piece("air", 0, "");
+    static final Palette<Piece> PALETTE = new Palette<>() {
+        @Override
+        public Piece air() {
+            return AIR;
+        }
+
+        @Override
+        public boolean isAir(Piece piece) {
+            return piece.equals(AIR);
+        }
+
+        @Override
+        public Piece turned(Piece piece, Motion motion) {
+            if (piece.equals(AIR))
+                return AIR;
+            int mirrored = motion.isMirrored() ? Math.floorMod(-piece.facing, 4) : piece.facing;
+            return new Piece(piece.name, (mirrored + motion.turns()) % 4, piece.items);
+        }
+
+        @Override
+        public Piece emptied(Piece piece) {
+            return new Piece(piece.name, piece.facing, "");
+        }
+
+        @Override
+        public boolean isSameBlock(Piece one, Piece other) {
+            return one.name.equals(other.name);
+        }
+
+        @Override
+        public Piece withDataOf(Piece piece, Piece data) {
+            return new Piece(piece.name, piece.facing, data.items);
+        }
+    };
+
+    static Piece of(String name) {
+        return new Piece(name, 0, "");
+    }
+}

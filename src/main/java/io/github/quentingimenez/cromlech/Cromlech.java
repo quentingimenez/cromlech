@@ -1,3 +1,6 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
 package io.github.quentingimenez.cromlech;
 
 import net.fabricmc.api.ModInitializer;
