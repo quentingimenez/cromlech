@@ -30,6 +30,7 @@ class LandscapeTest {
     private static final Piece PLANKS = Piece.of("planks");
     private static final Piece LEAVES = Piece.of("leaves");
     private static final Piece WATER = Piece.of("water");
+    private static final Piece KELP = Piece.of("kelp");
     private static final Set<Piece> LAND = Set.of(GRASS, DIRT, STONE, SAND);
     private static final Soil<Piece> SOIL = new Soil<>() {
         @Override
@@ -44,17 +45,22 @@ class LandscapeTest {
 
         @Override
         public boolean isOpen(Piece piece) {
-            return piece.equals(Piece.AIR) || piece.equals(FLOWER) || piece.equals(WATER);
+            return piece.equals(Piece.AIR) || piece.equals(WATER) || piece.equals(KELP);
         }
 
         @Override
-        public boolean isLiquid(Piece piece) {
-            return piece.equals(WATER);
+        public boolean givesWay(Piece piece) {
+            return this.isOpen(piece) || piece.equals(FLOWER);
+        }
+
+        @Override
+        public Piece liquid(Piece piece) {
+            return piece.equals(WATER) || piece.equals(KELP) ? WATER : null;
         }
 
         @Override
         public boolean holds(Piece piece) {
-            return !this.isOpen(piece) && !piece.equals(LEAVES);
+            return !this.givesWay(piece) && !piece.equals(LEAVES);
         }
 
         @Override
@@ -376,7 +382,7 @@ class LandscapeTest {
         this.land((x, z) -> 2 * x);
         go(this.house(-4, 12), by(FAR, 40, 0), false);
         for (int x = 0; x < 5; x++)
-            assertTrue(Math.abs(this.top(x, 2) - 2 * x) <= 2, "At " + x + ": " + this.top(x, 2));
+            assertTrue(Math.abs(this.top(x, 2) - 2 * x) <= 1, "At " + x + ": " + this.top(x, 2));
     }
 
     @Test
@@ -506,8 +512,188 @@ class LandscapeTest {
             }
         go(cells, by(0, 30, 0), false);
         for (Cell cell : cells)
-            assertTrue(cell.y() == 1 || ground.get(cell).equals(GRASS) || ground.get(cell).equals(Piece.AIR),
-                    cell + " is " + ground.get(cell));
+            // The land can be seen beyond the pavement
+            assertEquals(cell.y() == 1 ? Piece.AIR : GRASS, ground.get(cell), "At " + cell);
+    }
+
+    private void rock(int bottom, int top) {
+        for (int x = -9; x <= 14; x++)
+            for (int z = -9; z <= 14; z++)
+                for (int y = bottom; y <= top; y++)
+                    ground.set(new Cell(x, y, z), STONE);
+    }
+
+    private void dig(int west, int bottom, int north, int east, int top, int south) {
+        for (int x = west; x <= east; x++)
+            for (int y = bottom; y <= top; y++)
+                for (int z = north; z <= south; z++)
+                    ground.set(new Cell(x, y, z), Piece.AIR);
+    }
+
+    /** All that was open and not a part of the building stays open, and so does the place it leaves. */
+    @Test
+    void roomsAndTunnelsInTheRockStayOpen() {
+        for (int size : new int[]{3, 5, 7}) {
+            ground.pieces.clear();
+            this.rock(-20, 20);
+            this.dig(0, 0, 0, size - 1, 3, size - 1);
+            this.dig(size, 0, 1, 14, 1, 1);
+            Map<Cell, Piece> empty = ground.copy();
+            Set<Cell> room = new HashSet<>();
+            for (int x = 0; x < size; x++)
+                for (int z = 0; z < size; z++)
+                    for (int y = 0; y <= 3; y++)
+                        room.add(new Cell(x, y, z));
+            ground.set(new Cell(0, 0, 0), PLANKS);
+            ground.set(new Cell(size - 1, 0, 1), PLANKS);
+            for (int y = 0; y <= 3; y++)
+                ground.set(new Cell(1, y, size - 1), PLANKS);
+            go(room, by(0, 100, 0), false);
+            for (Cell cell : room)
+                assertEquals(empty.getOrDefault(cell, Piece.AIR), ground.get(cell), size + ": " + cell);
+        }
+    }
+
+    @Test
+    void aHouseUnderAnOverhangLeavesItsFloor() {
+        this.rock(-20, 20);
+        this.dig(0, 0, 0, 14, 5, 4);
+        go(this.house(0, 5), by(0, 100, 0), false);
+        for (int y = 0; y <= 5; y++)
+            assertEquals(Piece.AIR, ground.get(new Cell(2, y, 2)), "At " + y);
+    }
+
+    /** Three blocks of rock above its roof on three sides, and the sky above. */
+    @Test
+    void aHouseInALowNotchLeavesItsFloor() {
+        this.rock(-20, 8);
+        this.dig(0, 0, 0, 14, 8, 4);
+        go(this.house(0, 5), by(0, 100, 0), false);
+        for (int y = 1; y <= 5; y++)
+            assertEquals(Piece.AIR, ground.get(new Cell(2, y, 2)), "At " + y);
+    }
+
+    @Test
+    void aDryRoomUnderTheSeaStaysDry() {
+        for (boolean hasDoor : new boolean[]{false, true}) {
+            ground.pieces.clear();
+            this.land((x, z) -> 0);
+            for (int x = -8; x <= 12; x++)
+                for (int z = -8; z <= 12; z++)
+                    for (int y = 1; y <= 10; y++)
+                        ground.set(new Cell(x, y, z), WATER);
+            this.house(1, 5);
+            if (hasDoor) {
+                for (int x = 4; x <= 12; x++)
+                    ground.set(new Cell(x, 2, 2), Piece.AIR);
+            }
+            Set<Cell> inside = new HashSet<>();
+            for (int x = 1; x < 4; x++)
+                for (int z = 1; z < 4; z++)
+                    for (int y = 2; y <= 4; y++)
+                        inside.add(new Cell(x, y, z));
+            for (int x = 1; x < 4; x++)
+                for (int z = 1; z < 4; z++)
+                    ground.set(new Cell(x, 2, z), LEAVES);
+            go(inside, by(0, 60, 0), false);
+            for (Cell cell : inside)
+                assertEquals(Piece.AIR, ground.get(cell), "At " + cell);
+        }
+    }
+
+    @Test
+    void aShipOnADeepSeaLeavesWater() {
+        for (int x = -8; x <= 12; x++)
+            for (int z = -8; z <= 12; z++)
+                for (int y = -30; y <= 3; y++)
+                    ground.set(new Cell(x, y, z), y == -30 ? SAND : (x + z) % 2 == 0 ? KELP : WATER);
+        go(this.house(1, 6), by(0, 60, 0), false);
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                assertColumn(x, z, 4, Piece.AIR, WATER, WATER, WATER);
+    }
+
+    /** It would fall into the cave under the sea. */
+    @Test
+    void waterIsNotPutOverAHole() {
+        this.rock(-20, 0);
+        for (int x = -9; x <= 14; x++)
+            for (int z = -9; z <= 14; z++)
+                ground.set(new Cell(x, 1, z), WATER);
+        Cell plug = new Cell(2, 1, 2);
+        ground.set(plug, PLANKS);
+        this.dig(2, -20, 2, 2, 0, 2);
+        go(Set.of(plug), by(0, 60, 0), false);
+        assertEquals(Piece.AIR, ground.get(plug));
+    }
+
+    @Test
+    void theRimOfAMoundIsTheGround() {
+        for (int bottom : new int[]{2, -1}) {
+            ground.pieces.clear();
+            this.land((x, z) -> x >= -1 && x <= 5 && z >= -1 && z <= 5 ? 2 : 0);
+            go(this.house(bottom, 6), by(FAR, 40, 0), false);
+            assertColumn(2, 2, 3, Piece.AIR, GRASS, DIRT);
+            assertColumn(0, 0, 3, Piece.AIR, GRASS, DIRT);
+        }
+    }
+
+    /** Thicker than a wall: a natural step, of another stone or not. */
+    @Test
+    void aLedgeOfRockIsTheGround() {
+        this.land((x, z) -> 0);
+        for (int x = 5; x <= 12; x++)
+            for (int z = 1; z <= 2; z++)
+                for (int y = 0; y <= 2; y++)
+                    ground.set(new Cell(x, y, z), STONE);
+        go(this.house(0, 3), by(FAR, 40, 0), false);
+        assertTrue(this.top(4, 1) >= 1, "The ledge was left out: " + this.top(4, 1));
+        assertEquals(0, this.top(0, 1));
+    }
+
+    @Test
+    void aHouseInAPitLeavesThePit() {
+        this.rock(-20, 20);
+        this.dig(0, 0, 0, 4, 20, 4);
+        go(this.house(0, 5), by(0, 100, 0), false);
+        for (int y = 0; y <= 5; y++)
+            assertEquals(Piece.AIR, ground.get(new Cell(2, y, 2)), "At " + y);
+    }
+
+    /** Only its floor is taken, a little under the land around. */
+    @Test
+    void aFloorIsFilledUpToOneBlockUnderTheLand() {
+        for (int land = 0; land <= 2; land++) {
+            int height = land;
+            ground.pieces.clear();
+            this.land((x, z) -> height);
+            this.dig(0, 0, 0, 4, 2, 4);
+            go(this.house(0, 0), by(0, 100, 0), false);
+            assertEquals(land == 2 ? Piece.AIR : GRASS, ground.get(new Cell(2, 0, 2)), "Land at " + land);
+        }
+        // The house on it stays: no grass grows there
+        ground.pieces.clear();
+        this.land((x, z) -> 0);
+        this.house(0, 4);
+        Set<Cell> floor = new HashSet<>();
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++) {
+                floor.add(new Cell(x, 0, z));
+                ground.set(new Cell(x, 1, z), PLANKS);
+            }
+        go(floor, by(0, 100, 0), false);
+        assertColumn(2, 2, 1, PLANKS, DIRT, DIRT, DIRT);
+    }
+
+    @Test
+    void aFlowerBedIsHeldUp() {
+        this.land((x, z) -> x < 12 ? 0 : -3);
+        Cell flower = new Cell(6, 1, 2);
+        Set<Cell> house = this.house(1, 3);
+        ground.set(flower, FLOWER);
+        house.add(flower);
+        go(house, by(FAR, 0, 0), false);
+        assertColumn(FAR + 6, 2, 1, FLOWER, DIRT, DIRT, DIRT, GRASS);
     }
 
     @Test
