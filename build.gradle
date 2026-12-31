@@ -112,6 +112,8 @@ def gameTestReport = file("build/reports/gametest.xml")
 loom.runs.named("gameTest") { property "fabric-api.gametest.report-file", gameTestReport.path }
 tasks.named("runGameTest") {
 	doFirst {
+		// Otherwise what the tests of last time built is still there
+		delete "build/run/gameTest/world"
 		gameTestReport.delete()
 		gameTestReport.parentFile.mkdirs()
 	}
