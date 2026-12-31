@@ -105,7 +105,15 @@ public final class Works {
         List<Entity> entities = project.isCopy() ? List.of() : Decoration.find(level, plan.selection().cells());
         List<Decoration> decorations = Decoration.moved(level, entities, plan.pivot(), project.motion());
         return new Order(Order.Kind.APPLY, history.nextNumber(), project, plan.projectAfter(), level, plan.changes(),
-                decorations, Report.of(level, plan.changes(), decorations.size(), Set.copyOf(entities), List.of()));
+                decorations, space(plan, project),
+                Report.of(level, plan.changes(), decorations.size(), Set.copyOf(entities), List.of()));
+    }
+
+    private static Space space(Plan plan, Project project) {
+        Set<Cell> from = plan.selection().cells();
+        List<Cell> to = from.stream().map(cell -> project.motion().apply(cell, plan.pivot())).toList();
+        // What is copied stays as it is
+        return new Space(project.isCopy() ? List.of(to) : List.of(from, to));
     }
 
     /** The one with this number, or the last one of the player. */
@@ -144,7 +152,7 @@ public final class Works {
         }
         List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
-                level, back, decorations, Report.of(level, back, moved.size(), moved, changedSince));
+                level, back, decorations, saved.space(), Report.of(level, back, moved.size(), moved, changedSince));
     }
 
     private static int version() {
@@ -216,11 +224,10 @@ public final class Works {
     }
 
     private static List<ServerPlayer> inside(Order order) {
-        Space space = order.space();
         return order.level().players().stream().filter(player -> {
             AABB box = player.getBoundingBox();
-            return !player.isSpectator()
-                    && space.holds(new Spot(box.minX, box.minY, box.minZ), new Spot(box.maxX, box.maxY, box.maxZ));
+            return !player.isSpectator() && order.space().holds(new Spot(box.minX, box.minY, box.minZ),
+                    new Spot(box.maxX, box.maxY, box.maxZ));
         }).toList();
     }
 
@@ -238,7 +245,7 @@ public final class Works {
         try {
             if (history.open().contains(order.number()))
                 unfinished = history.read(order.number(), server.registryAccess());
-            history.write(new Saved(entry, order.changes(), order.decorations()));
+            history.write(new Saved(entry, order.changes(), order.decorations(), order.space()));
         } catch (IOException | RuntimeException exception) {
             Cromlech.LOGGER.error("The history cannot be written: nothing was changed", exception);
             throw new Refusal("cannot_save");

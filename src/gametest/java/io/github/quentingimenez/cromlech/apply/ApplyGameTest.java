@@ -17,6 +17,7 @@ import io.github.quentingimenez.cromlech.world.Content;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
@@ -339,6 +341,66 @@ public class ApplyGameTest {
         });
     }
 
+    /**
+     * A post and a roof on a floor, which arrive where the same floor is already: only the post and the roof change.
+     */
+    private static Viewer prepareOnTheSameFloor(GameTestHelper helper) {
+        for (BlockPos pos : BlockPos.betweenClosed(new BlockPos(1, 1, 1), new BlockPos(2, 1, 3)))
+            for (int x : new int[]{0, BY})
+                helper.setBlock(pos.east(x), Blocks.STONE);
+        helper.setBlock(new BlockPos(1, 2, 1), Blocks.OAK_PLANKS);
+        helper.setBlock(new BlockPos(2, 5, 1), Blocks.OAK_PLANKS);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(2, 5, 3));
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), false));
+        return viewer;
+    }
+
+    private static void standOn(Viewer viewer, BlockPos floor) {
+        viewer.standAt(Vec3.atBottomCenterOf(viewer.helper.absolutePos(floor.above())));
+    }
+
+    /** Under the roof which arrives, and where nothing changes: inside the outline is inside. */
+    @GameTest
+    public void itWaitsForThoseWhereItArrives(GameTestHelper helper) {
+        Viewer viewer = prepareOnTheSameFloor(helper);
+        Viewer visitor = Viewer.visitor(helper, GameType.SURVIVAL);
+        BlockPos away = new BlockPos(3, 0, 6);
+        for (BlockPos floor : List.of(new BlockPos(2, 1, 1), new BlockPos(2, 1, 3))) {
+            for (int x : new int[]{BY, 0}) {
+                standOn(visitor, floor.east(x));
+                visitor.forgetPackets();
+                request(viewer, Order.Kind.APPLY, Works.Outcome.WAITING);
+                helper.assertTrue(visitor.told().contains("cromlech.work.step_out"), "Not asked to step out");
+            }
+        }
+        standOn(visitor, away);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        for (int x : new int[]{0, BY}) {
+            standOn(visitor, new BlockPos(2 + x, 1, 3));
+            request(viewer, Order.Kind.UNDO, Works.Outcome.WAITING);
+        }
+        standOn(visitor, away);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(2, 5, 1));
+        Viewer.leave(viewer, visitor);
+        helper.succeed();
+    }
+
+    /** What is copied does not change: only its copy is in the way of somebody. */
+    @GameTest
+    public void aCopyWaitsOnlyWhereItArrives(GameTestHelper helper) {
+        Viewer viewer = prepareOnTheSameFloor(helper);
+        viewer.edit(Edit.resetMotion());
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), true));
+        standOn(viewer, new BlockPos(2 + BY, 1, 3));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.WAITING);
+        standOn(viewer, new BlockPos(2, 1, 3));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     @GameTest
     public void whatChangedWhileWaitingIsNotDone(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
@@ -512,7 +574,7 @@ public class ApplyGameTest {
             }
         };
         return new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
-                new ChangeSet<>(changes), order.decorations(), order.report());
+                new ChangeSet<>(changes), order.decorations(), order.space(), order.report());
     }
 
     /** The disk does not have the first change yet: its file must outlive the failure of the second one. */
@@ -565,12 +627,13 @@ public class ApplyGameTest {
         for (int number = 1; number <= History.MOST_ENTRIES + 5; number++) {
             Entry entry = new Entry(number, history.nextStep(), viewer.player.getUUID(), "Somebody", 7, false, 1,
                     order.before(), order.after());
-            history.write(new Saved(entry, order.changes(), order.decorations()));
+            history.write(new Saved(entry, order.changes(), order.decorations(), order.space()));
             if (number > 2)
                 history.close(number);
         }
         helper.assertTrue(history.open().equals(List.of(1, 2)), "Open: " + history.open());
-        history.write(new Saved(history.get(50).flipped(history.nextStep(), 8), order.changes(), List.of()));
+        history.write(
+                new Saved(history.get(50).flipped(history.nextStep(), 8), order.changes(), List.of(), order.space()));
         Files.writeString(folder.resolve("new").resolve("7000.nbt"), "not an entry");
 
         // As after a restart: the oldest are gone, but not those the disk may not have
@@ -583,6 +646,13 @@ public class ApplyGameTest {
                 "Numbers are used twice");
         Saved read = again.read(51, helper.getLevel().registryAccess());
         helper.assertTrue(read.changes().equals(order.changes()), "Other blocks: " + read.changes());
+        helper.assertTrue(
+                read.space().numbers().length > 0 && Arrays.equals(read.space().numbers(), order.space().numbers()),
+                "Another space");
+        CompoundTag old = read.write();
+        old.remove("space");
+        helper.assertTrue(Saved.read(old, helper.getLevel().registryAccess()).space().numbers().length > 0,
+                "A file without its space watches nothing");
         helper.assertTrue(read.entry().equals(history.get(51)), "Another entry: " + read.entry());
         Viewer.leave(viewer);
         helper.succeed();

@@ -14,9 +14,15 @@ import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
-/** Everything a change of the world needs, worked out and not done yet. */
+/**
+ * Everything a change of the world needs, worked out and not done yet.
+ *
+ * @param space
+ *            where nobody may be: inside the outlines, also where nothing changes. A house without its floor would
+ *            arrive around somebody and lock them in
+ */
 public record Order(Kind kind, int number, Project before, Project after, ServerLevel level, ChangeSet<Content> changes,
-        List<Decoration> decorations, Report report) {
+        List<Decoration> decorations, Space space, Report report) {
     public enum Kind {
         APPLY,
         UNDO,
@@ -37,9 +43,5 @@ public record Order(Kind kind, int number, Project before, Project after, Server
             Content there = Content.read(level, pos);
             throw new Refusal("bound_to_place", there.state().getBlock().getName(), pos.toShortString());
         }
-    }
-
-    Space space() {
-        return new Space(changes.changes().keySet());
     }
 }

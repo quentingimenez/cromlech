@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import java.io.IOException;
@@ -22,7 +23,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** An entry with all its blocks, as it is on the disk. */
-record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decorations) {
+record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decorations, Space space) {
     /** The part which is read alone, to list the entries. */
     static final String HEADER = "entry";
     /** For each block: its place, what is there before and after (a state, what it holds) and where it comes from. */
@@ -59,6 +60,7 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
         tag.put("contents", contents);
         tag.putIntArray("blocks", blocks);
         tag.store("decorations", Decoration.CODEC.listOf(), decorations);
+        tag.putIntArray("space", space.numbers());
         return tag;
     }
 
@@ -89,7 +91,9 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
                                 content(states, contents, blocks, at + 5),
                                 blocks[at + 7] == NOTHING ? null : cell(blocks, at + 8)));
             return new Saved(tag.read(HEADER, Entry.CODEC).orElseThrow(), new ChangeSet<>(changes),
-                    tag.read("decorations", Decoration.CODEC.listOf()).orElseThrow());
+                    tag.read("decorations", Decoration.CODEC.listOf()).orElseThrow(),
+                    // The first files did not tell
+                    tag.getIntArray("space").map(Space::new).orElseGet(() -> new Space(List.of(changes.keySet()))));
         } catch (RuntimeException broken) {
             throw new IOException("Not an entry of the history", broken);
         }
