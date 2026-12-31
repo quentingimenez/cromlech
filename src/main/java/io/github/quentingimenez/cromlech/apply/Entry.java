@@ -15,7 +15,8 @@ import net.minecraft.core.UUIDUtil;
  * @param step
  *            grows each time something is applied, undone or done again: the last one is the first to undo
  * @param size
- *            how many blocks change. The first files did not tell
+ *            how many places are looked at to go back: the blocks which change and the rooms. The first files did not
+ *            tell
  * @param dataVersion
  *            the version of the game: another one may not have the same blocks
  */
