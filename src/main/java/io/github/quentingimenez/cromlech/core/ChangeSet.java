@@ -3,12 +3,15 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -19,7 +22,7 @@ import org.jetbrains.annotations.Nullable;
  * Every block a plan changes. What is shown, checked, applied and undone all comes from the same list: nothing else is
  * ever changed.
  */
-public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
+public record ChangeSet<B>(Changes<B> changes) {
     /** A piston pushes twelve blocks at most. */
     private static final int REACH = 12;
     /** Boxes of sixteen blocks. */
@@ -35,31 +38,47 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
         REPLACED
     }
 
-    public Kind kind(Cell cell, Palette<B> palette) {
-        Change<B> change = changes.get(cell);
-        if (palette.isAir(change.before()))
-            return Kind.ADDED;
-        return palette.isAir(change.after()) ? Kind.REMOVED : Kind.REPLACED;
+    public ChangeSet(Map<Cell, Change<B>> changes) {
+        this(new Changes<>(changes));
     }
 
-    public int count(Kind kind, Palette<B> palette) {
-        return (int) changes.keySet().stream().filter(cell -> this.kind(cell, palette) == kind).count();
+    public static <B> Kind kind(B before, B after, Palette<B> palette) {
+        if (palette.isAir(before))
+            return Kind.ADDED;
+        return palette.isAir(after) ? Kind.REMOVED : Kind.REPLACED;
+    }
+
+    /** How many there are of each kind. */
+    public Map<Kind, Integer> count(Palette<B> palette) {
+        Map<Kind, Integer> counts = new EnumMap<>(Kind.class);
+        for (Kind kind : Kind.values())
+            counts.put(kind, 0);
+        changes.visit((x, y, z, before, after) -> counts.merge(kind(before, after, palette), 1, Integer::sum));
+        return counts;
     }
 
     /** Once applied: where there is another block by now. A door which was opened is still the same block. */
     public List<Cell> changedSince(Palette<B> palette, Function<Cell, B> world) {
-        return changes.entrySet().stream()
-                .filter(entry -> !palette.isSameBlock(entry.getValue().after(), world.apply(entry.getKey())))
-                .map(Map.Entry::getKey).toList();
+        List<Cell> changed = new ArrayList<>();
+        changes.visit((x, y, z, before, after) -> {
+            Cell cell = new Cell(x, y, z);
+            if (!palette.isSameBlock(after, world.apply(cell)))
+                changed.add(cell);
+        });
+        return changed;
     }
 
     /** The blocks which hold items and go away without being moved: what they hold is lost. */
     public List<Cell> lost(Palette<B> palette) {
-        Set<Cell> moved = new HashSet<>();
-        changes.values().forEach(change -> moved.add(change.from()));
-        return changes.entrySet().stream()
-                .filter(entry -> !moved.contains(entry.getKey()) && palette.holdsItems(entry.getValue().before()))
-                .map(Map.Entry::getKey).toList();
+        Set<Cell> lost = new LinkedHashSet<>();
+        changes.visit((x, y, z, before, after) -> {
+            if (palette.holdsItems(before))
+                lost.add(new Cell(x, y, z));
+        });
+        // Asked last: there are few of them
+        if (!lost.isEmpty())
+            changes.values().forEach(change -> lost.remove(change.from()));
+        return List.copyOf(lost);
     }
 
     /**
@@ -70,15 +89,21 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
      *            to go back: what the machine pushed is not told from its place then, but from what it is
      */
     public boolean isLike(ChangeSet<B> other, Palette<B> palette, boolean isBack) {
-        Set<Cell> different = new HashSet<>(changes.keySet());
-        different.addAll(other.changes.keySet());
-        different.removeIf(cell -> isSame(changes.get(cell), other.changes.get(cell), palette));
+        CellSet different = new CellSet();
+        changes.forEach((cell, change) -> {
+            if (!isSame(change, other.changes.get(cell), palette))
+                different.add(cell);
+        });
+        other.changes.visit((x, y, z, before, after) -> {
+            if (!changes.contains(x, y, z))
+                different.add(x, y, z);
+        });
         if (different.isEmpty())
             return true;
         Predicate<Cell> isReached = this.reachOfMachines(palette).or(other.reachOfMachines(palette));
-        Set<Cell> moved = new HashSet<>();
-        Stream.of(this, other).flatMap(set -> set.changes.values().stream())
-                .forEach(change -> moved.add(change.from()));
+        CellSet moved = new CellSet();
+        Stream.of(this, other).flatMap(set -> set.changes.values().stream()).map(Change::from).filter(Objects::nonNull)
+                .forEach(moved::add);
         List<B> known = isBack ? this.pushed(palette) : List.of();
         return different.stream().allMatch(cell -> {
             if (!isReached.test(cell))
@@ -105,7 +130,7 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
     /** One block of each kind which comes there: asked for each place, all of them would stop the server. */
     private List<B> pushed(Palette<B> palette) {
         Set<B> all = new HashSet<>();
-        changes.values().forEach(change -> all.add(palette.pushed(change.after())));
+        changes.visit((x, y, z, before, after) -> all.add(palette.pushed(after)));
         List<B> kinds = new ArrayList<>();
         for (B block : all)
             if (kinds.stream().noneMatch(kind -> palette.isSameBlock(kind, block)))
@@ -122,9 +147,11 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
     public Predicate<Cell> reachOfMachines(Palette<B> palette) {
         // By boxes a little larger than the reach: only those around a place matter
         Map<Cell, List<Cell>> pushers = new HashMap<>();
-        changes.forEach((cell, change) -> {
-            if (palette.pushes(change.before()) || palette.pushes(change.after()))
+        changes.visit((x, y, z, before, after) -> {
+            if (palette.pushes(before) || palette.pushes(after)) {
+                Cell cell = new Cell(x, y, z);
                 pushers.computeIfAbsent(box(cell), box -> new ArrayList<>()).add(cell);
+            }
         });
         return cell -> isNear(cell, pushers);
     }
@@ -154,20 +181,23 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
      * items would exist twice. What stands in its place and holds something else does not come back: it is lost.
      */
     public ChangeSet<B> undone(Palette<B> palette, Function<Cell, B> world) {
-        Map<Cell, Cell> movedTo = new HashMap<>();
+        Long2LongOpenHashMap movedTo = new Long2LongOpenHashMap();
+        movedTo.defaultReturnValue(Boxes.NOWHERE);
         changes.forEach((cell, change) -> {
-            if (change.from() != null)
-                movedTo.put(change.from(), cell);
+            Cell from = change.from();
+            if (from != null)
+                movedTo.put(Boxes.pack(from.x(), from.y(), from.z()), Boxes.pack(cell.x(), cell.y(), cell.z()));
         });
-        Map<Cell, Change<B>> back = new LinkedHashMap<>();
-        changes.forEach((cell, change) -> {
-            Cell to = movedTo.get(cell);
+        Changes<B> back = new Changes<>();
+        changes.visit((x, y, z, before, after) -> {
+            long place = movedTo.get(Boxes.pack(x, y, z));
+            Cell to = place == Boxes.NOWHERE ? null : Boxes.unpack(place);
             B now = to == null ? null : world.apply(to);
-            if (now != null && palette.canTakeFrom(change.before(), now))
-                back.put(cell, new Change<>(world.apply(cell), palette.withDataOf(change.before(), now), to));
+            B there = world.apply(new Cell(x, y, z));
+            if (now != null && palette.canTakeFrom(before, now))
+                back.put(x, y, z, there, palette.withDataOf(before, now), to);
             else
-                back.put(cell, new Change<>(world.apply(cell),
-                        to == null ? change.before() : palette.emptied(change.before()), null));
+                back.put(x, y, z, there, to == null ? before : palette.emptied(before), null);
         });
         return new ChangeSet<>(back);
     }

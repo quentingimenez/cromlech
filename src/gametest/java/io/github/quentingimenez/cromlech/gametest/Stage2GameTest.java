@@ -17,6 +17,7 @@ import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Scene;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -189,7 +190,7 @@ public class Stage2GameTest {
 
         // From an old file: the project is still there, and its height is one of a world
         Project old = project(viewer).withHeight(Optional.of(new Height(0, Integer.MAX_VALUE)));
-        viewer.cannot("too_large", () -> Selection.of(old, viewer.level(), Workshop.LARGEST_VOLUME));
+        viewer.cannot("too_large", () -> Selection.of(old, new Scene(viewer.level()), Workshop.LARGEST_VOLUME));
         JsonObject saved = Project.CODEC.encodeStart(JsonOps.INSTANCE, old).getOrThrow().getAsJsonObject();
         saved.remove("land");
         Project read = Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
@@ -212,7 +213,8 @@ public class Stage2GameTest {
         viewer.edit(Edit.shape(ShapeKind.POLYGON));
         viewer.edit(Edit.movePoint(1, from.offset(900, 0, 0), viewer.level().dimension()));
         viewer.edit(Edit.addPoint(from.offset(0, 0, 900), viewer.level().dimension()));
-        viewer.cannot("polygon.too_large", () -> viewer.workshop().plan(project(viewer)));
+        viewer.cannot("polygon.too_large", () -> Selection.of(project(viewer), new Scene(viewer.level()), 400_000));
+        viewer.cannot("not_loaded", () -> Selection.of(project(viewer), new Scene(viewer.level()), 1_000_000));
         Viewer.leave(viewer);
         helper.succeed();
     }

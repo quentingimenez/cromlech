@@ -13,8 +13,11 @@ import io.github.quentingimenez.cromlech.project.OutlineStyle;
 import io.github.quentingimenez.cromlech.project.PlayerSettings;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,9 +27,11 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
@@ -43,6 +48,10 @@ public final class Previews {
     // Read by every thread which sends a packet
     private static final Map<UUID, Cover> COVERS = new ConcurrentHashMap<>();
     private static final Map<UUID, Drawing> DRAWINGS = new HashMap<>();
+    /** The sections which are not shown yet, the nearest first, with all the covers the player may see there. */
+    private static final Map<UUID, Map<SectionPos, List<Cover>>> LATE = new HashMap<>();
+    /** A large preview comes little by little: neither the server nor the game of the player waits for it. */
+    static final int SECTIONS_AT_ONCE = 40;
     /** The blocks a player tried to break and may not. */
     private static final Map<UUID, Set<BlockPos>> REFUSED = new HashMap<>();
     // Our own packets are already right
@@ -54,7 +63,7 @@ public final class Previews {
     /** Draws a project for a player, in place of what they saw before. Without a plan, only the points are known. */
     public static void show(ServerPlayer player, Project project, @Nullable Plan plan, PreviewMode mode,
             PlayerSettings settings, int heldPoint) {
-        cover(player, plan == null ? Cover.NONE : Cover.of(plan.level(), plan.changes(), mode));
+        cover(player, plan == null ? Cover.none(player.level()) : new Cover(plan.level(), plan.changes(), mode));
         removeDrawing(player);
         if (project.points().isEmpty())
             return;
@@ -112,13 +121,14 @@ public final class Previews {
 
     /** Gives the world back. */
     public static void clear(ServerPlayer player) {
-        cover(player, Cover.NONE);
+        cover(player, Cover.none(player.level()));
         removeDrawing(player);
     }
 
     /** The player is gone, or has a new world: there is nothing to send. */
     public static void forget(ServerPlayer player) {
         COVERS.remove(player.getUUID());
+        LATE.remove(player.getUUID());
         REFUSED.remove(player.getUUID());
         removeDrawing(player);
     }
@@ -130,13 +140,45 @@ public final class Previews {
     }
 
     private static void cover(ServerPlayer player, Cover cover) {
-        Cover old = cover.isEmpty() ? COVERS.remove(player.getUUID()) : COVERS.put(player.getUUID(), cover);
+        Cover known = cover.isEmpty() ? COVERS.remove(player.getUUID()) : COVERS.put(player.getUUID(), cover);
+        Cover old = known == null ? Cover.none(player.level()) : known;
+        Map<SectionPos, List<Cover>> late = LATE.getOrDefault(player.getUUID(), Map.of());
+        BlockPos middle = player.blockPosition();
+        Map<SectionPos, List<Cover>> next = new LinkedHashMap<>();
+        Stream.of(old.sections(), cover.sections(), late.keySet().stream()).flatMap(sections -> sections).distinct()
+                .sorted(Comparator.comparingDouble(section -> section.center().distSqr(middle)))
+                .forEach(section -> next.put(section,
+                        Stream.concat(late.getOrDefault(section, List.of()).stream(), Stream.of(old)).toList()));
+        LATE.put(player.getUUID(), next);
+        showLate(player);
+    }
+
+    /** Goes on with what is not shown yet. */
+    public static void tick(MinecraftServer server) {
+        for (UUID id : List.copyOf(LATE.keySet()))
+            if (server.getPlayerList().getPlayer(id) instanceof ServerPlayer player)
+                showLate(player);
+            else
+                LATE.remove(id);
+    }
+
+    private static void showLate(ServerPlayer player) {
+        Map<SectionPos, List<Cover>> late = LATE.get(player.getUUID());
+        Cover known = COVERS.get(player.getUUID());
+        Cover cover = known == null ? Cover.none(player.level()) : known;
         IS_OURS.set(true);
         try {
-            cover.replace(old == null ? Cover.NONE : old, player.connection::send);
+            Iterator<Map.Entry<SectionPos, List<Cover>>> next = late.entrySet().iterator();
+            for (int count = 0; count < SECTIONS_AT_ONCE && next.hasNext(); count++) {
+                Map.Entry<SectionPos, List<Cover>> section = next.next();
+                cover.show(section.getKey(), section.getValue(), player.connection::send);
+                next.remove();
+            }
         } finally {
             IS_OURS.set(false);
         }
+        if (late.isEmpty())
+            LATE.remove(player.getUUID());
     }
 
     /** Whether the player sees another block than the real one. */
@@ -174,7 +216,9 @@ public final class Previews {
         for (BlockPos pos : refused) {
             if (!level.isLoaded(pos))
                 continue;
-            Content content = cover != null && cover.hides(pos) ? cover.get(pos) : Content.read(level, pos);
+            Content content = cover != null && cover.hides(pos)
+                    ? cover.get(pos.getX(), pos.getY(), pos.getZ())
+                    : Content.read(level, pos);
             BlockEntity holder = content.createHolder(level, pos);
             if (holder != null)
                 out.accept(ClientboundBlockEntityDataPacket.create(holder));

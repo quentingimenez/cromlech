@@ -7,6 +7,7 @@ import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
+import io.github.quentingimenez.cromlech.core.Changes;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Spot;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
@@ -18,13 +19,13 @@ import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Pending;
+import io.github.quentingimenez.cromlech.world.Scene;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -280,9 +281,9 @@ public class ApplyGameTest {
         Viewer viewer = prepareGround(helper);
         viewer.edit(Edit.move(new BlockPos(0, 4, 0), false));
         // Eight blocks: sixteen changes, and twenty more of dirt under them
-        viewer.cannot("too_large", () -> Plan.of(project(viewer), helper.getLevel(), 8));
+        viewer.cannot("too_large", () -> Plan.of(project(viewer), new Scene(helper.getLevel()), 8));
         viewer.edit(Edit.healGround(false));
-        viewer.can(() -> Plan.of(project(viewer), helper.getLevel(), 8));
+        viewer.can(() -> Plan.of(project(viewer), new Scene(helper.getLevel()), 8));
         Viewer.leave(viewer);
         helper.succeed();
     }
@@ -918,8 +919,7 @@ public class ApplyGameTest {
 
     /** Fails once, with half of the blocks written. */
     private static Order failing(Order order) {
-        Map<Cell, Change<Content>> changes = new LinkedHashMap<>(order.changes().changes()) {
-            private static final long serialVersionUID = 1;
+        Changes<Content> changes = new Changes<>(order.changes().changes()) {
             private boolean hasFailed = false;
 
             @Override

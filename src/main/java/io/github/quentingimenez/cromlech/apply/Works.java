@@ -5,7 +5,9 @@ package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.CellSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Changes;
 import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
@@ -22,13 +24,13 @@ import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.Mark;
 import io.github.quentingimenez.cromlech.world.Pending;
+import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -173,28 +175,30 @@ public final class Works {
     /** Where nothing is, before and after, and where nobody expects to find something later. */
     private static Set<Cell> rooms(Plan plan, Project project) {
         WorldPalette palette = new WorldPalette(plan.level());
-        Set<Cell> rooms = new LinkedHashSet<>();
-        for (Cell cell : plan.selection().cells()) {
-            if (!project.isCopy())
-                rooms.add(cell);
-            rooms.add(project.motion().apply(cell, plan.pivot()));
-        }
-        rooms.removeAll(plan.changes().changes().keySet());
-        rooms.removeIf(cell -> !isOpen(palette, cell));
+        Changes<Content> changes = plan.changes().changes();
+        CellSet rooms = new CellSet();
+        for (Cell cell : plan.selection().cells())
+            for (Cell place : project.isCopy()
+                    ? List.of(project.motion().apply(cell, plan.pivot()))
+                    : List.of(cell, project.motion().apply(cell, plan.pivot())))
+                if (!changes.containsKey(place) && isOpen(palette, plan.scene(), place))
+                    rooms.add(place);
         return rooms;
     }
 
-    private static boolean isOpen(WorldPalette palette, Cell cell) {
-        return palette.isOpen(new Content(palette.level().getBlockState(Content.pos(cell)), null));
+    private static boolean isOpen(WorldPalette palette, Scene scene, Cell cell) {
+        return palette.isOpen(scene.read(cell));
     }
 
     private static Space space(Plan plan, Project project) {
         Set<Cell> from = plan.selection().cells();
-        List<Cell> to = from.stream().map(cell -> project.motion().apply(cell, plan.pivot())).toList();
+        CellSet to = new CellSet();
+        from.forEach(cell -> to.add(project.motion().apply(cell, plan.pivot())));
         // Under the building, where the ground holds it up
-        Set<Cell> ground = new HashSet<>(plan.changes().changes().keySet());
-        ground.removeAll(from);
-        to.forEach(ground::remove);
+        CellSet ground = new CellSet();
+        for (Cell cell : plan.changes().changes().keySet())
+            if (!from.contains(cell) && !to.contains(cell))
+                ground.add(cell);
         // What is copied stays as it is
         return new Space(project.isCopy() ? List.of(to, ground) : List.of(from, to, ground));
     }
@@ -225,7 +229,8 @@ public final class Works {
         }
         checkEntities(level, saved.changes(), saved.decorations());
         WorldPalette palette = new WorldPalette(level);
-        ChangeSet<Content> back = saved.changes().undone(palette, cell -> Content.read(level, Content.pos(cell)));
+        Scene scene = new Scene(level);
+        ChangeSet<Content> back = saved.changes().undone(palette, scene::read);
         // As they are now, and not as they were: the file is what a crash leaves
         List<Decoration> decorations = new ArrayList<>();
         List<UUID> gone = new ArrayList<>();
@@ -249,11 +254,12 @@ public final class Works {
             if (entity != null)
                 moved.add(entity);
         }
-        List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
+        List<Cell> changedSince = saved.changes().changedSince(palette, scene::read);
         Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
         Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()),
                 pendingBack(palette, back, old.before()), gone);
-        List<Cell> left = Stream.concat(extras.rooms().stream().filter(cell -> !isOpen(palette, cell)), ridden.stream())
+        List<Cell> left = Stream
+                .concat(extras.rooms().stream().filter(cell -> !isOpen(palette, scene, cell)), ridden.stream())
                 .toList();
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
                 level, back, decorations, saved.space(), extras,

@@ -14,6 +14,7 @@ import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ProjectStore;
 import io.github.quentingimenez.cromlech.tool.Carrying;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.HashMap;
 import java.util.List;
@@ -36,7 +37,7 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class Workshop {
     /** The most blocks, air included, a selection may hold: some tenths of a second for the server. */
-    public static final int LARGEST_VOLUME = 100_000;
+    public static final int LARGEST_VOLUME = 1_000_000;
     private static final int MOST_PROJECTS = 100;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,32}");
     private static @Nullable Workshop current = null;
@@ -198,7 +199,7 @@ public final class Workshop {
 
     public Plan plan(Project project) throws Refusal {
         try {
-            return Plan.of(project, this.level(project), LARGEST_VOLUME);
+            return Plan.of(project, new Scene(this.level(project)), LARGEST_VOLUME);
         } catch (RuntimeException defect) {
             // Every step of the wheel and every arrival of a player goes through here: a defect must not stop the
             // server
@@ -295,7 +296,8 @@ public final class Workshop {
     }
 
     private boolean isChosen(Project project, BlockPos pos) throws Refusal {
-        return Selection.of(project, this.level(project), LARGEST_VOLUME).cells().contains(Content.cell(pos));
+        return Selection.of(project, new Scene(this.level(project)), LARGEST_VOLUME).cells()
+                .contains(Content.cell(pos));
     }
 
     // --- What each player sees

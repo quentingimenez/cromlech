@@ -137,6 +137,15 @@ class PolygonTest {
         assertEquals(60, Polygon.columns(corners(0, 0, 9, 0, 9, 9, 0, 9), 50).size());
     }
 
+    @Test
+    void itsAreaIsKnownAtOnce() {
+        assertEquals(81, Polygon.area(corners(0, 0, 9, 0, 9, 9, 0, 9)));
+        assertEquals(81, Polygon.area(corners(5, 14, 14, 14, 14, 5, 5, 5)));
+        assertEquals(4, Polygon.area(corners(0, 0, 3, 0, 0, 3)));
+        // With a hollow
+        assertEquals(75, Polygon.area(corners(0, 0, 10, 0, 10, 10, 5, 5, 0, 10)));
+    }
+
     /** Whatever its corners are, it holds what a drawing of it covers. */
     @Property
     void itIsWhatADrawingCovers(@ForAll("simplePolygons") List<Column> corners) {
@@ -154,6 +163,7 @@ class PolygonTest {
                     covered.add(new Column(x, z));
             }
         assertEquals(covered, Polygon.columns(corners));
+        assertTrue(Polygon.area(corners) <= covered.size(), "It would be refused for nothing");
     }
 
     @Provide

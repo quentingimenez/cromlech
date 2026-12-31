@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.CellSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.core.Spot;
@@ -13,8 +14,8 @@ import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -57,6 +58,7 @@ import net.minecraft.world.phys.Vec3;
 public record Report(int added, int removed, int replaced, int decorations, int beds, int portals, int creatures,
         List<Cell> lost, List<Cell> loose, List<Cell> changedSince, List<Cell> left, List<Cell> bound) {
     private static final TagKey<Block> BOUND_TO_PLACE = TagKey.create(Registries.BLOCK, Cromlech.id("bound_to_place"));
+    private static final Direction[] SIDES = Direction.values();
 
     static Report of(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations, Set<Entity> moved,
             Space space, List<Cell> changedSince, List<Cell> left) {
@@ -64,7 +66,7 @@ public record Report(int added, int removed, int replaced, int decorations, int 
         int beds = 0;
         int portals = 0;
         List<Cell> bound = new ArrayList<>();
-        Set<Cell> filled = new HashSet<>();
+        CellSet filled = new CellSet();
         for (var entry : changes.changes().entrySet()) {
             BlockState before = entry.getValue().before().state();
             if (before.is(BlockTags.BEDS))
@@ -88,8 +90,9 @@ public record Report(int added, int removed, int replaced, int decorations, int 
                 loose.add(Content.cell(entity.blockPosition()));
         int creatures = level.getEntities((Entity) null, box(space), entity -> entity instanceof LivingEntity
                 && !(entity instanceof Player) && !moved.contains(entity) && isIn(entity, space)).size();
-        return new Report(changes.count(ChangeSet.Kind.ADDED, palette), changes.count(ChangeSet.Kind.REMOVED, palette),
-                changes.count(ChangeSet.Kind.REPLACED, palette), going, beds, portals, creatures, List.copyOf(lost),
+        Map<ChangeSet.Kind, Integer> counts = changes.count(palette);
+        return new Report(counts.get(ChangeSet.Kind.ADDED), counts.get(ChangeSet.Kind.REMOVED),
+                counts.get(ChangeSet.Kind.REPLACED), going, beds, portals, creatures, List.copyOf(lost),
                 List.copyOf(loose), changedSince, left, List.copyOf(bound));
     }
 
@@ -128,11 +131,11 @@ public record Report(int added, int removed, int replaced, int decorations, int 
     private static List<Cell> loose(ChangedLevel after) {
         ServerLevel level = after.level();
         ChangeSet<Content> changes = after.changes();
-        Set<Cell> touched = new HashSet<>();
+        CellSet touched = new CellSet();
         for (Cell cell : changes.changes().keySet()) {
             touched.add(cell);
-            for (Direction side : Direction.values())
-                touched.add(Content.cell(Content.pos(cell).relative(side)));
+            for (Direction side : SIDES)
+                touched.add(cell.x() + side.getStepX(), cell.y() + side.getStepY(), cell.z() + side.getStepZ());
         }
         List<Cell> loose = new ArrayList<>();
         for (Cell cell : touched) {

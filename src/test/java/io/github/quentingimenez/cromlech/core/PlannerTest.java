@@ -53,7 +53,9 @@ class PlannerTest {
 
     private static Map<Cell, Kind> kinds(ChangeSet<Piece> changes) {
         return changes.changes().keySet().stream()
-                .collect(java.util.stream.Collectors.toMap(cell -> cell, cell -> changes.kind(cell, Piece.PALETTE)));
+                .collect(java.util.stream.Collectors.toMap(cell -> cell,
+                        cell -> ChangeSet.kind(changes.changes().get(cell).before(),
+                                changes.changes().get(cell).after(), Piece.PALETTE)));
     }
 
     @Test
@@ -190,9 +192,9 @@ class PlannerTest {
         ground.set(at(2), CHEST);
         ground.set(at(3), STONE);
         ChangeSet<Piece> changes = plan(Set.of(at(0), at(1), at(2)), Motion.NONE.moved(new Cell(2, 0, 0)), false);
-        assertEquals(2, changes.count(Kind.REMOVED, Piece.PALETTE));
-        assertEquals(2, changes.count(Kind.REPLACED, Piece.PALETTE));
-        assertEquals(1, changes.count(Kind.ADDED, Piece.PALETTE));
+        assertEquals(2, changes.count(Piece.PALETTE).get(Kind.REMOVED));
+        assertEquals(2, changes.count(Piece.PALETTE).get(Kind.REPLACED));
+        assertEquals(1, changes.count(Piece.PALETTE).get(Kind.ADDED));
     }
 
     /** Two chests which hold the same: the one which moved over the other must not come back twice. */
