@@ -3,13 +3,20 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
+import com.google.gson.JsonObject;
+import com.mojang.serialization.JsonOps;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Report;
 import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Selection;
+import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.util.List;
+import java.util.Optional;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -160,6 +167,47 @@ public class Stage2GameTest {
         done(viewer, Order.Kind.REDO);
         helper.assertBlockPresent(Blocks.BARREL, there);
         helper.assertTrue(diamonds(helper, there) == 7, "The items did not come back");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Whatever is typed or read, the server never goes through millions of layers. */
+    @GameTest
+    public void noHeightGoesOutOfAllWorlds(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(ONE, ONE.offset(1, 1, 1));
+        viewer.types("cromlech height 0 2147483647");
+        viewer.types("cromlech height -2147483648 0");
+        helper.assertTrue(project(viewer).height().isEmpty(), "Accepted: " + project(viewer).height());
+        viewer.types("cromlech height -2032 2031");
+        helper.assertTrue(project(viewer).height().equals(Optional.of(new Height(-2032, 2031))), "Refused");
+
+        // From an old file: the project is still there, and its height is one of a world
+        Project old = project(viewer).withHeight(Optional.of(new Height(0, Integer.MAX_VALUE)));
+        viewer.cannot("too_large", () -> Selection.of(old, viewer.level(), Workshop.LARGEST_VOLUME));
+        JsonObject saved = Project.CODEC.encodeStart(JsonOps.INSTANCE, old).getOrThrow().getAsJsonObject();
+        saved.remove("land");
+        Project read = Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        helper.assertTrue(read.equals(old.withHeight(Optional.of(new Height(0, 2031)))), "Read: " + read);
+
+        viewer.edit(Edit.height(Optional.of(new Height(0, 2031))));
+        viewer.cannot("out_of_world", () -> Edit.moveFrame(new BlockPos(0, 1, 0)).apply(project(viewer)));
+        viewer.edit(Edit.moveFrame(new BlockPos(0, -1, 0)));
+        helper.assertTrue(project(viewer).height().equals(Optional.of(new Height(-1, 2030))), "The frame is stuck");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** A polygon this large can never be chosen: that it is far away does not matter. */
+    @GameTest
+    public void aHugePolygonIsRefusedForItsSize(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(ONE, ONE.east());
+        BlockPos from = helper.absolutePos(ONE);
+        viewer.edit(Edit.shape(ShapeKind.POLYGON));
+        viewer.edit(Edit.movePoint(1, from.offset(900, 0, 0), viewer.level().dimension()));
+        viewer.edit(Edit.addPoint(from.offset(0, 0, 900), viewer.level().dimension()));
+        viewer.cannot("polygon.too_large", () -> viewer.workshop().plan(project(viewer)));
         Viewer.leave(viewer);
         helper.succeed();
     }
