@@ -1,0 +1,187 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.gametest;
+
+import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.preview.PreviewMode;
+import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.tool.Carrying;
+import io.github.quentingimenez.cromlech.tool.Wand;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Consumer;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.network.protocol.game.ServerboundPunchPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Blocks;
+
+/** The wand and the commands where they meet the rest of the game: other screens, other hands, other rights. */
+public class Stage3GameTest {
+    private static final BlockPos STONE = new BlockPos(3, 1, 5);
+    private static final int A_WHILE = 6;
+    private static final String LET_GO = "cromlech.carry.ended";
+
+    private static Viewer prepare(GameTestHelper helper) {
+        helper.setBlock(STONE, Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, Wand.create());
+        viewer.player.getInventory().setItem(2, new ItemStack(Items.DIAMOND, 5));
+        viewer.box(STONE, STONE.above());
+        return viewer;
+    }
+
+    private static void useAir(Viewer viewer) {
+        viewer.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.MAIN_HAND, 0, 180, 0));
+    }
+
+    private static void slot(Viewer viewer, int slot) {
+        viewer.player.connection.handleSetCarriedItem(new ServerboundSetCarriedItemPacket(slot));
+    }
+
+    private static void punch(Viewer viewer) {
+        viewer.player.connection.handlePunch(ServerboundPunchPacket.INSTANCE);
+    }
+
+    private static void act(Viewer viewer, ServerboundPlayerActionPacket.Action action, BlockPos pos) {
+        viewer.player.connection.handlePlayerAction(new ServerboundPlayerActionPacket(action, pos, Direction.UP));
+    }
+
+    private static void swap(Viewer viewer) {
+        act(viewer, ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND, BlockPos.ZERO);
+    }
+
+    private static Project project(Viewer viewer) {
+        return viewer.can(() -> viewer.workshop().current(viewer.actor()));
+    }
+
+    // --- What is pushed is not there any more
+
+    private static void assertLetGo(Viewer viewer, String when) {
+        viewer.helper.assertTrue(viewer.told().contains(LET_GO), when + ": told " + viewer.told());
+        slot(viewer, 1);
+        viewer.helper.assertTrue(viewer.player.getInventory().getSelectedSlot() == 1, when + ": the wheel is taken");
+        slot(viewer, 0);
+    }
+
+    private static void letsGo(GameTestHelper helper, String when, Consumer<Viewer> change) {
+        Viewer viewer = prepare(helper);
+        useAir(viewer);
+        viewer.forgetPackets();
+        change.accept(viewer);
+        assertLetGo(viewer, when);
+        Viewer.leave(viewer);
+    }
+
+    @GameTest
+    public void changesFromElsewhereLetGo(GameTestHelper helper) {
+        letsGo(helper, "Another place", viewer -> viewer.workshop().arrive(viewer.player));
+        letsGo(helper, "Edited", viewer -> viewer.edit(Edit.turn(1)));
+        letsGo(helper, "Another item", viewer -> {
+            viewer.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.STICK));
+            Carrying.tick(viewer.player);
+        });
+        letsGo(helper, "Hidden", viewer -> viewer.workshop().hide(viewer.player));
+        letsGo(helper, "Deleted", viewer -> viewer.can(() -> {
+            viewer.workshop().delete(viewer.actor(), project(viewer).name());
+            return null;
+        }));
+        helper.succeed();
+    }
+
+    /** The wheel would push the other one, and a left click only put the first one back. */
+    @GameTest
+    public void openingAnotherProjectLetsGo(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        String other = project(viewer).name();
+        viewer.box(STONE, STONE.above(2));
+        useAir(viewer);
+        List<String> told = viewer.types("cromlech open " + other);
+        helper.assertTrue(told.equals(List.of(LET_GO, "cromlech.project.opened")), "Told " + told);
+        assertLetGo(viewer, "Another project");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The answer to a left click would otherwise bring the project back where the building is not any more. */
+    @GameTest
+    public void appliedProjectStaysWithItsBuilding(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.move(new BlockPos(2, 0, 0), false));
+        swap(viewer);
+        useAir(viewer);
+        List<String> told = viewer.types("cromlech apply");
+        helper.assertTrue(told.equals(List.of(LET_GO, "cromlech.work.applied")), "Told " + told);
+        helper.assertBlockPresent(Blocks.STONE, STONE.east(2));
+        Project after = project(viewer);
+        helper.assertTrue(after.points().getFirst().equals(helper.absolutePos(STONE.east(2))), "Did not follow");
+        slot(viewer, 1);
+        helper.assertTrue(viewer.player.getInventory().getSelectedSlot() == 1, "The wheel is taken");
+        helper.assertTrue(project(viewer).equals(after), "The project left its building");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Two operators at the same project: the wheel of one lets the other go. */
+    @GameTest(maxTicks = 100)
+    public void onlyOnePushes(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Viewer admin = Viewer.builder(helper);
+        admin(admin);
+        admin.player.setItemInHand(InteractionHand.MAIN_HAND, Wand.create());
+        admin.can(() -> admin.workshop().open(admin.actor(), project(viewer).name()));
+        useAir(viewer);
+        useAir(admin);
+        slot(admin, 8);
+        helper.startSequence().thenIdle(A_WHILE).thenExecute(() -> {
+            assertLetGo(viewer, "Pushed by somebody else");
+            helper.assertTrue(Wand.isWand(admin.seesInSlot(5)), "Whoever pushes lost it too");
+            Viewer.leave(viewer, admin);
+        }).thenSucceed();
+    }
+
+    /** On foot, the view goes back to before: the wheel would move the frame and not the building any more. */
+    @GameTest(maxTicks = 100)
+    public void landingLetsGo(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.move(new BlockPos(2, 0, 0), false));
+        swap(viewer);
+        useAir(viewer);
+        viewer.forgetPackets();
+        viewer.player.setGameMode(GameType.SURVIVAL);
+        viewer.workshop().tick();
+        assertLetGo(viewer, "Landed");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** In the view after, every click is for the building. Without any building, nothing could be started again. */
+    @GameTest
+    public void deletedProjectLeavesTheViewAfter(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.move(new BlockPos(2, 0, 0), false));
+        swap(viewer);
+        viewer.types("cromlech delete " + project(viewer).name());
+        helper.assertTrue(viewer.workshop().mode(viewer.player.getUUID()) == PreviewMode.BEFORE, "Still after");
+        PreviewGameTest.use(viewer, STONE);
+        helper.assertTrue(project(viewer).points().equals(List.of(helper.absolutePos(STONE))),
+                "No new project: " + viewer.told());
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private static void admin(Viewer viewer) {
+        viewer.level().getServer().getPlayerList().op(viewer.player.nameAndId(),
+                Optional.of(LevelBasedPermissionSet.ADMIN), Optional.empty());
+    }
+}
