@@ -16,6 +16,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
@@ -152,10 +154,16 @@ public record Report(int added, int removed, int replaced, int decorations, int 
         return !lost.isEmpty() || !loose.isEmpty() || !changedSince.isEmpty() || !left.isEmpty();
     }
 
-    /** The same things to regret. */
-    boolean warnsLike(Report other) {
+    /** The same things to regret, but for what a machine pushes meanwhile. */
+    boolean warnsLike(Report other, Predicate<Cell> isReached) {
         return Set.copyOf(lost).equals(Set.copyOf(other.lost)) && Set.copyOf(loose).equals(Set.copyOf(other.loose))
-                && Set.copyOf(changedSince).equals(Set.copyOf(other.changedSince))
-                && Set.copyOf(left).equals(Set.copyOf(other.left));
+                && isLike(changedSince, other.changedSince, isReached) && isLike(left, other.left, isReached);
+    }
+
+    private static boolean isLike(List<Cell> one, List<Cell> other, Predicate<Cell> isReached) {
+        Set<Cell> all = Set.copyOf(one);
+        Set<Cell> others = Set.copyOf(other);
+        return Stream.concat(all.stream().filter(cell -> !others.contains(cell)),
+                others.stream().filter(cell -> !all.contains(cell))).allMatch(isReached);
     }
 }

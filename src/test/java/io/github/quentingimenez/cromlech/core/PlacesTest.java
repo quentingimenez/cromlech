@@ -29,6 +29,11 @@ class PlacesTest {
     }
 
     @Test
+    void aSpotIsNeverAtANegativeZero() {
+        assertEquals(new Spot(0, 0, 0), new Spot(-0.0, -0.0, -0.0).plus(new Spot(0, 0, 0), -1));
+    }
+
+    @Test
     void cellsAreToldApart() {
         Set<Integer> known = new HashSet<>();
         for (int x = 0; x < SIZE; x++)

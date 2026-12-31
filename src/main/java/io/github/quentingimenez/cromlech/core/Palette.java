@@ -29,6 +29,12 @@ public interface Palette<B> {
     /** Whether the block may hold what the other one holds now: it may have aged since, or been waxed. */
     boolean canTakeFrom(B block, B other);
 
+    /** Whether the block pushes others by itself, or is just being pushed. */
+    boolean pushes(B block);
+
+    /** What is being pushed, when the block is only there meanwhile. */
+    B pushed(B block);
+
     /** The block, holding what another one holds. */
     B withDataOf(B block, B data);
 }
