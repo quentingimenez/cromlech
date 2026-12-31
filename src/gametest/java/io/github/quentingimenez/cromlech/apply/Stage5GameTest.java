@@ -105,12 +105,12 @@ public class Stage5GameTest {
     }
 
     /** Its own chunks, which no other test marks. */
-    private static BlockPos apart() {
+    static BlockPos apart() {
         return ONE.offset(0, 0, 1000 + 64 * places++);
     }
 
     /** Runs once both places are there, with their entities. */
-    private static void whenLoaded(GameTestHelper helper, BlockPos place, Runnable test) {
+    static void whenLoaded(GameTestHelper helper, BlockPos place, Runnable test) {
         ServerLevel level = helper.getLevel();
         BlockPos from = helper.absolutePos(place);
         List<ChunkPos> chunks = new ArrayList<>();
@@ -620,7 +620,7 @@ public class Stage5GameTest {
     }
 
     /** What the server does when it starts again. */
-    private static Works start(Viewer viewer, int number) {
+    static Works start(Viewer viewer, int number) {
         Works again = new Works(viewer.workshop(), viewer.level().getServer());
         again.cut.removeIf(saved -> saved.entry().number() != number);
         viewer.helper.assertTrue(again.cut.size() == 1, "Not seen as cut");
