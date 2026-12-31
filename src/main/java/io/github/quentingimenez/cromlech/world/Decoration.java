@@ -33,6 +33,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
@@ -55,9 +56,11 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     /** Items on the ground, for instance: a copy would double them. */
     private static final TagKey<EntityType<?>> NEVER_COPIED = TagKey.create(Registries.ENTITY_TYPE,
             Cromlech.id("never_copied"));
+    /** The block which falls. */
+    private static final String FALLING = "BlockState";
     /** Where an entity is, where it looks and where it goes. The last ones are of a cart which pushes itself. */
     private static final List<String> PLACE = List.of(Entity.TAG_POS, Entity.TAG_MOTION, "Rotation", "block_pos",
-            "Facing", "facing", "PushX", "PushZ");
+            "Facing", "facing", "PushX", "PushZ", FALLING);
 
     /** An armor stand may have been pushed a little. */
     private static final double SAME_PLACE = 0.5;
@@ -94,8 +97,11 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
             // One which cannot be read back does not move: this is refused
             if (moved != null)
                 move(moved, pivot, motion);
-            decorations.add(
-                    new Decoration(entity.getUUID(), data, place(data), place(save(moved == null ? entity : moved))));
+            CompoundTag after = place(save(moved == null ? entity : moved));
+            // An anvil lands as it fell
+            after.read(FALLING, BlockState.CODEC)
+                    .ifPresent(falling -> after.store(FALLING, BlockState.CODEC, WorldPalette.turned(falling, motion)));
+            decorations.add(new Decoration(entity.getUUID(), data, place(data), after));
         }
         return decorations;
     }
