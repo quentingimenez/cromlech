@@ -135,6 +135,8 @@ public final class Windows {
         if (!report.changedSince().isEmpty())
             lines.add(
                     warning(text("report.changed_since", report.changedSince().size(), first(report.changedSince()))));
+        if (!report.left().isEmpty())
+            lines.add(warning(text("report.left", report.left().size(), first(report.left()))));
         return lines;
     }
 

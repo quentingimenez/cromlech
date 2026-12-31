@@ -6,6 +6,8 @@ package io.github.quentingimenez.cromlech.apply;
 import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Space;
+import io.github.quentingimenez.cromlech.core.Spot;
 import io.github.quentingimenez.cromlech.world.ChangedLevel;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
@@ -22,10 +24,16 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.BlockAttachedEntity;
 import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.DiodeBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * What to know before the world changes. The lists are what may be regretted, and have to be confirmed; the numbers are
@@ -37,17 +45,19 @@ import net.minecraft.world.level.block.state.BlockState;
  *            blocks which would break or fall at the first change next to them, and did not before
  * @param changedSince
  *            to go back: where somebody built since
+ * @param left
+ *            to go back: where somebody put something in the rooms since, which stays behind
  * @param bound
  *            blocks which cannot be moved, for the mod they come from
  * @param creatures
- *            those which are in the way, and stay where they are
+ *            those which are inside or in the way, and stay where they are
  */
 public record Report(int added, int removed, int replaced, int decorations, int beds, int portals, int creatures,
-        List<Cell> lost, List<Cell> loose, List<Cell> changedSince, List<Cell> bound) {
+        List<Cell> lost, List<Cell> loose, List<Cell> changedSince, List<Cell> left, List<Cell> bound) {
     private static final TagKey<Block> BOUND_TO_PLACE = TagKey.create(Registries.BLOCK, Cromlech.id("bound_to_place"));
 
     static Report of(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations, Set<Entity> moved,
-            List<Cell> changedSince) {
+            Space space, List<Cell> changedSince, List<Cell> left) {
         WorldPalette palette = new WorldPalette(level);
         int beds = 0;
         int portals = 0;
@@ -64,35 +74,58 @@ public record Report(int added, int removed, int replaced, int decorations, int 
             if (!palette.isAir(entry.getValue().after()))
                 filled.add(entry.getKey());
         }
-        List<Cell> loose = loose(level, changes);
+        ChangedLevel after = new ChangedLevel(level, changes);
+        List<Cell> loose = loose(after);
         List<Cell> lost = new ArrayList<>(changes.lost(palette));
         decorations.forEach(decoration -> decoration.lost(level).ifPresent(lost::add));
         int going = (int) decorations.stream().filter(decoration -> decoration.arrives(level)).count();
-        int creatures = 0;
-        for (Entity entity : inside(level, filled)) {
-            if (moved.contains(entity) || entity instanceof Player)
-                continue;
-            // The game breaks it as soon as it finds a block there
-            if (entity instanceof HangingEntity)
+        for (Entity entity : level.getEntities((Entity) null, Content.box(changes.changes().keySet()).inflate(2),
+                entity -> entity instanceof BlockAttachedEntity && !moved.contains(entity)))
+            // The game breaks it as soon as it finds a block there, or none to hang on
+            if (isIn(entity, filled) || isHeld(entity, level) && !isHeld(entity, after))
                 loose.add(Content.cell(entity.blockPosition()));
-            else if (entity instanceof LivingEntity)
-                creatures++;
-        }
+        int creatures = level.getEntities((Entity) null, box(space), entity -> entity instanceof LivingEntity
+                && !(entity instanceof Player) && !moved.contains(entity) && isIn(entity, space)).size();
         return new Report(changes.count(ChangeSet.Kind.ADDED, palette), changes.count(ChangeSet.Kind.REMOVED, palette),
                 changes.count(ChangeSet.Kind.REPLACED, palette), going, beds, portals, creatures, List.copyOf(lost),
-                List.copyOf(loose), changedSince, List.copyOf(bound));
+                List.copyOf(loose), changedSince, left, List.copyOf(bound));
     }
 
-    private static List<Entity> inside(ServerLevel level, Set<Cell> filled) {
-        if (filled.isEmpty())
-            return List.of();
-        return level.getEntities((Entity) null, Content.box(filled),
-                entity -> BlockPos.betweenClosedStream(entity.getBoundingBox().deflate(0.01))
-                        .anyMatch(pos -> filled.contains(Content.cell(pos))));
+    private static boolean isIn(Entity entity, Set<Cell> filled) {
+        return BlockPos.betweenClosedStream(entity.getBoundingBox().deflate(0.01))
+                .anyMatch(pos -> filled.contains(Content.cell(pos)));
     }
 
-    private static List<Cell> loose(ServerLevel level, ChangeSet<Content> changes) {
-        ChangedLevel after = new ChangedLevel(level, changes);
+    static boolean isIn(Entity entity, Space space) {
+        AABB box = entity.getBoundingBox();
+        return space.holds(new Spot(box.minX, box.minY, box.minZ), new Spot(box.maxX, box.maxY, box.maxZ));
+    }
+
+    /** Around all of it, and what stands right on top. */
+    private static AABB box(Space space) {
+        int[] numbers = space.numbers();
+        AABB box = null;
+        for (int at = 0; at < numbers.length; at += 4) {
+            AABB column = new AABB(numbers[at], numbers[at + 2], numbers[at + 1], numbers[at] + 1, numbers[at + 3] + 2,
+                    numbers[at + 1] + 1);
+            box = box == null ? column : box.minmax(column);
+        }
+        return box == null ? AABB.ofSize(Vec3.ZERO, 0, 0, 0) : box;
+    }
+
+    /** As the game does: a frame or a painting needs all the blocks behind it, a leash its fence. */
+    private static boolean isHeld(Entity entity, LevelReader level) {
+        if (!(entity instanceof HangingEntity hanging))
+            return !(entity instanceof LeashFenceKnotEntity knot)
+                    || level.getBlockState(knot.getPos()).is(BlockTags.FENCES);
+        Vec3 behind = hanging.getDirection().getUnitVec3().scale(-0.5);
+        return BlockPos.betweenClosedStream(hanging.getBoundingBox().move(behind).deflate(1.0E-7))
+                .map(level::getBlockState).allMatch(state -> state.isSolid() || DiodeBlock.isDiode(state));
+    }
+
+    private static List<Cell> loose(ChangedLevel after) {
+        ServerLevel level = after.level();
+        ChangeSet<Content> changes = after.changes();
         Set<Cell> touched = new HashSet<>();
         for (Cell cell : changes.changes().keySet()) {
             touched.add(cell);
@@ -116,12 +149,13 @@ public record Report(int added, int removed, int replaced, int decorations, int 
     }
 
     public boolean mustBeConfirmed() {
-        return !lost.isEmpty() || !loose.isEmpty() || !changedSince.isEmpty();
+        return !lost.isEmpty() || !loose.isEmpty() || !changedSince.isEmpty() || !left.isEmpty();
     }
 
     /** The same things to regret. */
     boolean warnsLike(Report other) {
         return Set.copyOf(lost).equals(Set.copyOf(other.lost)) && Set.copyOf(loose).equals(Set.copyOf(other.loose))
-                && Set.copyOf(changedSince).equals(Set.copyOf(other.changedSince));
+                && Set.copyOf(changedSince).equals(Set.copyOf(other.changedSince))
+                && Set.copyOf(left).equals(Set.copyOf(other.left));
     }
 }

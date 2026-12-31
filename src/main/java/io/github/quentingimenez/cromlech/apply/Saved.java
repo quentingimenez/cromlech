@@ -24,9 +24,16 @@ import net.minecraft.nbt.NbtUtils;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import org.jspecify.annotations.Nullable;
 
-/** An entry with all its blocks, as it is on the disk. */
-record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decorations, Space space) {
+/**
+ * An entry with all its blocks, as it is on the disk.
+ *
+ * @param extras
+ *            the first files did not have them
+ */
+record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decorations, Space space,
+        @Nullable Extras extras) {
     /** The part which is read alone, to list the entries. */
     static final String HEADER = "entry";
     /** For each block: its place, what is there before and after (a state, what it holds) and where it comes from. */
@@ -72,6 +79,8 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
         tag.putIntArray("blocks", blocks);
         tag.store("decorations", Decoration.CODEC.listOf(), decorations);
         tag.putIntArray("space", space.numbers());
+        if (extras != null)
+            tag.put("extras", extras.write());
         return tag;
     }
 
@@ -104,7 +113,8 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
             return new Saved(tag.read(HEADER, Entry.CODEC).orElseThrow(), new ChangeSet<>(changes),
                     tag.read("decorations", Decoration.CODEC.listOf()).orElseThrow(),
                     // The first files did not tell
-                    tag.getIntArray("space").map(Space::new).orElseGet(() -> new Space(List.of(changes.keySet()))));
+                    tag.getIntArray("space").map(Space::new).orElseGet(() -> new Space(List.of(changes.keySet()))),
+                    tag.getCompound("extras").map(Extras::read).orElse(null));
         } catch (RuntimeException broken) {
             throw new IOException("Not an entry of the history", broken);
         }

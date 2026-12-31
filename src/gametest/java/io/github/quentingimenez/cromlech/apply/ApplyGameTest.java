@@ -803,7 +803,8 @@ public class ApplyGameTest {
         ArmorStand stand = helper.spawn(EntityTypes.ARMOR_STAND, STAND);
         Works.Answer done = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
         Saved saved = viewer.can(() -> read(viewer, done.order().number()));
-        Saved alone = new Saved(saved.entry(), new ChangeSet<>(Map.of()), saved.decorations(), saved.space());
+        Saved alone = new Saved(saved.entry(), new ChangeSet<>(Map.of()), saved.decorations(), saved.space(),
+                saved.extras());
         helper.assertTrue(
                 alone.chunks()
                         .equals(new HashSet<>(List.of(ChunkPos.containing(helper.absolutePos(STAND)),
@@ -875,7 +876,7 @@ public class ApplyGameTest {
             }
         };
         return new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
-                new ChangeSet<>(changes), order.decorations(), order.space(), order.report());
+                new ChangeSet<>(changes), order.decorations(), order.space(), order.extras(), order.report());
     }
 
     /** The disk does not have the first change yet: its file must outlive the failure of the second one. */
@@ -928,13 +929,13 @@ public class ApplyGameTest {
         for (int number = 1; number <= History.MOST_ENTRIES + 5; number++) {
             Entry entry = new Entry(number, history.nextStep(), viewer.player.getUUID(), "Somebody", 7, false, 1,
                     order.before(), order.after());
-            history.write(new Saved(entry, order.changes(), order.decorations(), order.space()));
+            history.write(new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()));
             if (number > 2)
                 history.close(number);
         }
         helper.assertTrue(history.open().equals(List.of(1, 2)), "Open: " + history.open());
-        history.write(
-                new Saved(history.get(50).flipped(history.nextStep(), 8), order.changes(), List.of(), order.space()));
+        history.write(new Saved(history.get(50).flipped(history.nextStep(), 8), order.changes(), List.of(),
+                order.space(), order.extras()));
         Files.writeString(folder.resolve("new").resolve("7000.nbt"), "not an entry");
 
         // As after a restart: the oldest are gone, but not those the disk may not have
