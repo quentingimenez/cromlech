@@ -20,12 +20,17 @@ public final class SafeFile {
 
     public static void write(CompoundTag tag, Path file) throws IOException {
         Path unfinished = file.resolveSibling(file.getFileName() + ".tmp");
-        try (OutputStream out = Files.newOutputStream(unfinished)) {
-            NbtIo.writeCompressed(tag, out);
+        try {
+            try (OutputStream out = Files.newOutputStream(unfinished)) {
+                NbtIo.writeCompressed(tag, out);
+            }
+            try (FileChannel channel = FileChannel.open(unfinished, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            Files.move(unfinished, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            // On a full disk, half of a large file would leave no room to save the world
+            Files.deleteIfExists(unfinished);
         }
-        try (FileChannel channel = FileChannel.open(unfinished, StandardOpenOption.WRITE)) {
-            channel.force(true);
-        }
-        Files.move(unfinished, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 }
