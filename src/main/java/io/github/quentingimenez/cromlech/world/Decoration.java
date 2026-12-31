@@ -31,6 +31,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -54,9 +55,9 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     /** Items on the ground, for instance: a copy would double them. */
     private static final TagKey<EntityType<?>> NEVER_COPIED = TagKey.create(Registries.ENTITY_TYPE,
             Cromlech.id("never_copied"));
-    /** Where an entity is and where it looks. The two last ones are of item frames and of paintings. */
+    /** Where an entity is, where it looks and where it goes. The last ones are of a cart which pushes itself. */
     private static final List<String> PLACE = List.of(Entity.TAG_POS, Entity.TAG_MOTION, "Rotation", "block_pos",
-            "Facing", "facing");
+            "Facing", "facing", "PushX", "PushZ");
 
     /** An armor stand may have been pushed a little. */
     private static final double SAME_PLACE = 0.5;
@@ -149,10 +150,10 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     private static void move(Entity entity, Cell pivot, Motion motion) {
         Vec3 middle = entity instanceof HangingEntity ? entity.getBoundingBox().getCenter() : entity.position();
         Spot target = motion.apply(new Spot(middle.x, middle.y, middle.z), pivot);
-        Vec3 way = entity.getDeltaMovement();
-        Spot still = motion.apply(new Spot(0, 0, 0), Cell.ZERO);
-        Spot end = motion.apply(new Spot(way.x, way.y, way.z), Cell.ZERO);
-        entity.setDeltaMovement(end.x() - still.x(), end.y() - still.y(), end.z() - still.z());
+        entity.setDeltaMovement(turned(entity.getDeltaMovement(), motion));
+        // It remembers where its coal pushes it: with the old way, it stops or comes back
+        if (entity instanceof MinecartFurnace cart)
+            cart.push = turned(cart.push, motion);
         entity.setYRot(entity.mirror(WorldPalette.mirror(motion)));
         entity.setYRot(entity.rotate(WorldPalette.rotation(motion)));
         if (entity instanceof HangingEntity hanging) {
@@ -164,6 +165,12 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
                     Math.rint(target.z() - now.z)));
         } else
             entity.setPos(target.x(), target.y(), target.z());
+    }
+
+    private static Vec3 turned(Vec3 way, Motion motion) {
+        Spot still = motion.apply(new Spot(0, 0, 0), Cell.ZERO);
+        Spot end = motion.apply(new Spot(way.x, way.y, way.z), Cell.ZERO);
+        return new Vec3(end.x() - still.x(), end.y() - still.y(), end.z() - still.z());
     }
 
     private static @Nullable CompoundTag save(Entity entity) {
