@@ -177,6 +177,16 @@ final class HorizonGameClient implements GameClient, AutoCloseable {
     }
 
     @Override
+    public void toggleInventory() {
+        ask("key", "e", "tap");
+    }
+
+    @Override
+    public void clickFromMiddle(double x, double y) {
+        ask("click-at", 1280 / 3.0 / 2 + x, 720 / 3.0 / 2 + y);
+    }
+
+    @Override
     public void close() throws IOException {
         game.destroy();
         Files.deleteIfExists(socket);
