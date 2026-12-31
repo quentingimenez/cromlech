@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.apply;
 import io.github.quentingimenez.cromlech.apply.LargeGameTest.Site;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.Frozen;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,6 +21,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.entity.vehicle.minecart.MinecartChest;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -214,5 +216,50 @@ public class StillGameTest {
             Viewer.leave(guest.get());
         });
         thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
+    }
+
+    /** It rolled away since: what it holds is written in the history, and must not change any more. */
+    @GameTest(maxTicks = 8000)
+    public void aCartWhichRolledAwayIsStoppedToo(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<MinecartChest> cart = new AtomicReference<>();
+        AtomicReference<Job> job = new AtomicReference<>();
+        BlockPos away = new BlockPos(-56, 5, 5);
+        site.then(() -> {
+            cart.set(EntityTypes.CHEST_MINECART.create(site.level, EntitySpawnReason.COMMAND));
+            cart.get().setPos(Vec3.atBottomCenterOf(site.at(new BlockPos(5, 1, 5))));
+            cart.get().setItem(0, new ItemStack(Items.DIAMOND, 64));
+            site.level.addFreshEntity(cart.get());
+            site.viewer.edit(Edit.move(BY, false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            site.isMoved(true);
+            site.set(away.below(), Blocks.HOPPER.defaultBlockState());
+            MinecartChest there = (MinecartChest) site.level.getEntity(cart.get().getUUID());
+            there.setPos(Vec3.atBottomCenterOf(site.at(away)));
+            cart.set(there);
+        }).thenWait("hopper", () -> hopper(site, away) > 2).then(() -> {
+            site.viewer.can(() -> site.works().request(site.viewer.player, Order.Kind.UNDO, null));
+            site.slowDown();
+            job.set(site.works().jobs.getLast());
+        }).thenWait("save", () -> job.get().isSavedOrWritten()).then(() -> {
+            int written = diamonds(job.get().numbered.saved().decorations().getFirst());
+            helper.assertTrue(written + hopper(site, away) == 64,
+                    written + " in the history and " + hopper(site, away) + " in the hopper");
+        });
+        AtomicReference<Integer> count = new AtomicReference<>();
+        site.then(() -> count.set(hopper(site, away)));
+        site.sequence.thenIdle(20);
+        site.then(() -> helper.assertTrue(hopper(site, away) == count.get(),
+                "After a crash, " + (hopper(site, away) - count.get()) + " would be there twice"));
+        thenEndTheWork(site).then(() -> site.isMoved(false)).thenEnd();
+    }
+
+    private static int hopper(Site site, BlockPos away) {
+        return ((Container) site.level.getBlockEntity(site.at(away.below()))).countItem(Items.DIAMOND);
+    }
+
+    private static int diamonds(Decoration decoration) {
+        return decoration.data().getListOrEmpty("Items").compoundStream().mapToInt(item -> item.getIntOr("count", 0))
+                .sum();
     }
 }

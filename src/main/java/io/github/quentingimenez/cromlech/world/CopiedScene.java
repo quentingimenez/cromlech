@@ -73,6 +73,11 @@ public final class CopiedScene extends Scene {
 
     // --- The thread of the server
 
+    @Override
+    public void hold(ChunkPos chunk) {
+        onCopy.accept(chunk);
+    }
+
     /** Goes on with what is asked for. */
     public void serve(long deadline) {
         Request request;
