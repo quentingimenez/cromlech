@@ -15,12 +15,16 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
+import net.minecraft.network.protocol.common.ServerboundPongPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
+import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
@@ -29,6 +33,8 @@ import net.minecraft.world.level.block.Blocks;
 /** The wand and the commands where they meet the rest of the game: other screens, other hands, other rights. */
 public class Stage3GameTest {
     private static final BlockPos STONE = new BlockPos(3, 1, 5);
+    /** The game numbers the hotbar like this in the inventory. */
+    private static final int HOTBAR = 36;
     private static final int A_WHILE = 6;
     private static final String LET_GO = "cromlech.carry.ended";
 
@@ -63,6 +69,68 @@ public class Stage3GameTest {
 
     private static Project project(Viewer viewer) {
         return viewer.can(() -> viewer.workshop().current(viewer.actor()));
+    }
+
+    private static void creativeSlot(Viewer viewer, int slot, ItemStack item) {
+        viewer.player.connection
+                .handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket((short) (HOTBAR + slot), item));
+    }
+
+    /** The game of the player read everything it was sent, and says so. */
+    static void answerPings(Viewer viewer) {
+        for (var packet : List.copyOf(viewer.packets()))
+            if (packet instanceof ClientboundPingPacket ping)
+                viewer.player.connection.handlePong(new ServerboundPongPacket(ping.getId()));
+        viewer.forgetPackets();
+    }
+
+    private static void assertHolds(Viewer viewer, int slot, ItemStack wanted) {
+        ItemStack item = viewer.player.getInventory().getItem(slot);
+        viewer.helper.assertTrue(ItemStack.matches(item, wanted), "Slot " + slot + " holds " + item);
+    }
+
+    // --- The hotbar shown while something is pushed
+
+    /** Opening the creative inventory, the game says at once what it believes each slot holds. */
+    @GameTest
+    public void creativeInventoryKeepsTheRealItems(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        ItemStack diamonds = new ItemStack(Items.DIAMOND, 5);
+        useAir(viewer);
+        for (int slot = 0; slot < Inventory.getSelectionSize(); slot++)
+            creativeSlot(viewer, slot, Wand.create());
+        assertHolds(viewer, 2, diamonds);
+        // Swapped with a wand which is not there, or thrown away
+        creativeSlot(viewer, 2, new ItemStack(Items.DIRT));
+        creativeSlot(viewer, 2, ItemStack.EMPTY);
+        assertHolds(viewer, 2, diamonds);
+        helper.assertTrue(viewer.seesInSlot(2).is(Items.DIAMOND), "The hotbar is not given back");
+        answerPings(viewer);
+        creativeSlot(viewer, 2, new ItemStack(Items.DIRT));
+        assertHolds(viewer, 2, new ItemStack(Items.DIRT));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Put, then the inventory opened before the game of the player heard of the real hotbar. */
+    @GameTest(maxTicks = 100)
+    public void lateCreativeSlotsAreRefused(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        useAir(viewer);
+        helper.startSequence().thenIdle(A_WHILE).thenExecute(() -> {
+            useAir(viewer);
+            creativeSlot(viewer, 2, Wand.create());
+            assertHolds(viewer, 2, new ItemStack(Items.DIAMOND, 5));
+            // An answer to something else
+            viewer.player.connection.handlePong(new ServerboundPongPacket(0));
+            creativeSlot(viewer, 2, Wand.create());
+            assertHolds(viewer, 2, new ItemStack(Items.DIAMOND, 5));
+            // A wand is an item like the others
+            answerPings(viewer);
+            creativeSlot(viewer, 2, Wand.create());
+            helper.assertTrue(Wand.isWand(viewer.player.getInventory().getItem(2)), "A wand cannot be copied");
+            Viewer.leave(viewer);
+        }).thenSucceed();
     }
 
     // --- What is pushed is not there any more

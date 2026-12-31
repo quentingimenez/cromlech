@@ -220,6 +220,7 @@ public class WandGameTest {
                 .handleSetCreativeModeSlot(new ServerboundSetCreativeModeSlotPacket((short) (36 + 2), Wand.create()));
         helper.assertTrue(viewer.player.getInventory().getItem(2).is(Items.DIAMOND), "Items lost");
         helper.assertTrue(viewer.seesInSlot(2).is(Items.DIAMOND), "The hotbar is not given back");
+        Stage3GameTest.answerPings(viewer);
         viewer.player.connection.handleSetCreativeModeSlot(
                 new ServerboundSetCreativeModeSlotPacket((short) (36 + 3), new ItemStack(Items.DIRT)));
         helper.assertTrue(viewer.player.getInventory().getItem(3).is(Items.DIRT), "Slots stay locked");
