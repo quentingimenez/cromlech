@@ -178,6 +178,7 @@ Looking at a project somebody shares with you needs no permission.
 # For developers
 
 Java 25, Fabric with Mojang names, and [Polymer](https://github.com/Patbox/polymer).
+What comes next, and the choices already made, are in the [roadmap](ROADMAP.md).
 
 | Command | What it does |
 |:--|:--|
