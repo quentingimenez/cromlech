@@ -77,6 +77,24 @@ public class Stage4GameTest {
                 InteractionHand.MAIN_HAND);
     }
 
+    @GameTest
+    public void aBundleHidesNothingLess(GameTestHelper helper) {
+        helper.setBlock(LOW, Blocks.STONE);
+        Viewer viewer = moved(helper);
+        viewer.forgetPackets();
+        helper.setBlock(LOW.above(4), Blocks.IRON_BLOCK);
+        viewer.player.connection.send(new ClientboundBundlePacket(
+                List.of(new ClientboundBlockUpdatePacket(helper.getLevel(), helper.absolutePos(LOW)),
+                        new ClientboundBlockUpdatePacket(helper.getLevel(), helper.absolutePos(LOW.above(4))))));
+        helper.assertTrue(viewer.sees(LOW).isAir(), "Sees " + viewer.sees(LOW) + " after a bundle");
+        helper.assertTrue(viewer.sees(LOW.above(4)).is(Blocks.IRON_BLOCK), "The rest of the bundle is lost");
+        // Its parts are noted first
+        helper.assertTrue(viewer.packets().size() == 3 && viewer.packets().getLast() instanceof ClientboundBundlePacket,
+                "No longer one bundle: " + viewer.packets());
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     /** A project too far to be read is tried again each second: it must cost nothing. */
     @GameTest
     public void aFarShapeDoesNotSlowTheServer(GameTestHelper helper) {

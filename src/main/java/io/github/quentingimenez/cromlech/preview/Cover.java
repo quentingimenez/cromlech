@@ -9,6 +9,7 @@ import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import it.unimi.dsi.fastutil.shorts.ShortOpenHashSet;
 import it.unimi.dsi.fastutil.shorts.ShortSet;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -18,8 +19,10 @@ import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
 import net.minecraft.server.level.ServerLevel;
@@ -138,7 +141,23 @@ public final class Cover {
                         .filter(section -> section.x() == chunk.x() && section.z() == chunk.z()).toList();
                 inside.forEach(section -> this.send(section, out));
             }
+            case ClientboundBundlePacket bundle -> {
+                // The same one goes to other players: it is not changed
+                List<Packet<?>> before = new ArrayList<>();
+                List<Packet<? super ClientGamePacketListener>> after = new ArrayList<>();
+                for (Packet<? super ClientGamePacketListener> part : bundle.subPackets()) {
+                    before.add(part);
+                    this.filter(part, sent -> after.add(forTheGame(sent)));
+                }
+                out.accept(after.equals(before) ? packet : new ClientboundBundlePacket(after));
+            }
             default -> out.accept(packet);
         }
+    }
+
+    // What replaces a part of a bundle is for the game too
+    @SuppressWarnings("unchecked")
+    private static Packet<? super ClientGamePacketListener> forTheGame(Packet<?> packet) {
+        return (Packet<? super ClientGamePacketListener>) packet;
     }
 }
