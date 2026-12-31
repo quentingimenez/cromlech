@@ -162,6 +162,9 @@ final class Preparation {
                     ridden.add(Content.cell(entity.blockPosition()));
                     continue;
                 }
+                // It may have rolled far away since
+                if (entity != null)
+                    scene.hold(entity.chunkPosition());
                 Decoration there = decoration.undone().now(level);
                 if (there == null)
                     gone.add(decoration.id());

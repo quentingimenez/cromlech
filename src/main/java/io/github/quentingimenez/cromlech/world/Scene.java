@@ -63,6 +63,11 @@ public class Scene {
         return null;
     }
 
+    /** What is there must not change either, until the change is done. Only for the thread of the server. */
+    public void hold(ChunkPos chunk) {
+        // It is done at once
+    }
+
     /** Has the server do something. */
     public <T> T ask(Task<T> task) throws Refusal {
         return task.run();
