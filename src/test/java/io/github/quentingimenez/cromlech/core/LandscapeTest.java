@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.IntBinaryOperator;
@@ -247,19 +248,41 @@ class LandscapeTest {
         this.assertFlat(0, "Next to a canal");
     }
 
-    /** Its floor is one step higher than the grass, and the wall between them stands right next to the hole. */
+    /** Its floor is a step or two higher than the grass, and the wall between them stands right next to the hole. */
     @Test
     void theCellarOfTheNextHouseIsNotTheLand() {
-        for (int depth = 1; depth <= 4; depth++) {
-            ground.pieces.clear();
-            this.land((x, z) -> 0);
-            for (int x = 5; x <= 12; x++)
-                for (int z = -8; z <= 12; z++)
-                    for (int y = -depth; y <= 5; y++)
-                        ground.set(new Cell(x, y, z), x == 5 || y == 1 || y == 5 ? PLANKS : Piece.AIR);
-            go(this.house(0, 3), by(0, 40, 0), false);
-            this.assertFlat(0, "Next to a cellar of " + depth);
-        }
+        for (int floor = 1; floor <= 2; floor++)
+            for (int depth = 1; depth <= 4; depth++) {
+                ground.pieces.clear();
+                this.land((x, z) -> 0);
+                for (int x = 5; x <= 12; x++)
+                    for (int z = -8; z <= 12; z++)
+                        for (int y = -depth; y <= 5; y++)
+                            ground.set(new Cell(x, y, z), x == 5 || y == floor || y == 5 ? PLANKS : Piece.AIR);
+                go(this.house(0, 3), by(0, 40, 0), false);
+                this.assertFlat(0, "Next to a cellar of " + depth + " under a floor at " + floor);
+            }
+    }
+
+    /** Wherever it is around the hole, under the sky, under a pavement or under a low floor. */
+    @Test
+    void oneColumnOfLandIsEnough() {
+        for (int x = -Landscape.AROUND; x <= Landscape.AROUND; x++)
+            for (int z = -Landscape.AROUND; z <= Landscape.AROUND; z++)
+                for (Map<Integer, Piece> column : List.of(Map.of(0, DIRT), Map.of(0, PLANKS),
+                        Map.of(0, DIRT, 2, PLANKS))) {
+                    if (x == 0 && z == 0)
+                        continue;
+                    ground.pieces.clear();
+                    for (int y = -12; y < 0; y++)
+                        ground.set(new Cell(x, y, z), DIRT);
+                    for (Map.Entry<Integer, Piece> one : column.entrySet())
+                        ground.set(new Cell(x, one.getKey(), z), one.getValue());
+                    Cell post = new Cell(0, 0, 0);
+                    ground.set(post, PLANKS);
+                    go(Set.of(post), by(0, 40, 0), false);
+                    assertEquals(DIRT, ground.get(post), "Land only at " + x + " " + z + ": " + column);
+                }
     }
 
     /** Most of what is around is a floor over a cellar: the little grass there is tells how high the land is. */
