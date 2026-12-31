@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.operation;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Column;
+import io.github.quentingimenez.cromlech.core.ColumnSet;
 import io.github.quentingimenez.cromlech.core.Landscape;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
@@ -15,10 +16,10 @@ import io.github.quentingimenez.cromlech.core.Segment;
 import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -31,10 +32,15 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** A project with the world as it is now: what is chosen, and what would change. */
-public record Plan(Project project, ServerLevel level, Selection selection, Cell pivot, ChangeSet<Content> changes) {
-    public static Plan of(Project project, ServerLevel level, int largestVolume) throws Refusal {
-        Selection selection = Selection.of(project, level, largestVolume);
+public record Plan(Project project, Scene scene, Selection selection, Cell pivot, ChangeSet<Content> changes) {
+    public static Plan of(Project project, Scene scene, int largestVolume) throws Refusal {
+        ServerLevel level = scene.level();
+        Selection selection = Selection.of(project, scene, largestVolume);
         Cell pivot = selection.pivot();
+        // Nothing of it can be in the world: said before the far places are looked for
+        int up = project.motion().shift().y();
+        if (selection.bottom() + (long) up > level.getMaxY() || selection.top() + (long) up < level.getMinY())
+            throw new Refusal("out_of_world");
         Selection.checkLoaded(arrival(project.motion(), selection, pivot), level);
         Selection.checkLoaded(
                 project.added().stream().map(pos -> project.motion().apply(Content.cell(pos), pivot).column()).toList(),
@@ -43,14 +49,18 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
             Selection.checkLoaded(columns(selection), Landscape.AROUND, level);
         WorldPalette palette = new WorldPalette(level);
         ChangeSet<Content> changes = Planner.plan(selection.cells(), pivot, project.motion(), project.isCopy(), palette,
-                cell -> Content.read(level, Content.pos(cell)), project.healsGround() ? palette : null);
+                scene::read, project.healsGround() ? palette : null);
         // A move changes twice what is chosen at most: the rest is ground
         if (changes.changes().size() > 2L * largestVolume)
             throw new Refusal("too_large", changes.changes().size(), 2L * largestVolume);
         for (Cell cell : changes.changes().keySet())
             if (level.isOutsideBuildHeight(cell.y()))
                 throw new Refusal("out_of_world");
-        return new Plan(project, level, selection, pivot, changes);
+        return new Plan(project, scene, selection, pivot, changes);
+    }
+
+    public ServerLevel level() {
+        return scene.level();
     }
 
     /** The project once applied: around the building where it is now, with nothing left to do. */
@@ -74,11 +84,11 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
         for (Column column : selection.columns())
             for (int y = selection.bottom(); y <= selection.top(); y++) {
                 Cell from = column.at(y);
-                if (selection.cells().contains(from) && !level.getBlockState(Content.pos(from)).isAir())
+                if (selection.cells().contains(from) && !scene.state(from.x(), y, from.z()).isAir())
                     continue;
                 Cell to = project.motion().apply(from, pivot);
-                ChangeSet.Change<Content> change = changes.changes().get(to);
-                BlockState there = change == null ? level.getBlockState(Content.pos(to)) : change.after().state();
+                Content after = changes.changes().after(to.x(), to.y(), to.z());
+                BlockState there = after == null ? scene.state(to.x(), to.y(), to.z()) : after.state();
                 if (!there.isAir())
                     land.computeIfAbsent(BuiltInRegistries.BLOCK.getKey(there.getBlock()).toString(),
                             name -> new ArrayList<>()).add(to);
@@ -89,11 +99,13 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
 
     /** Also those of the blocks chosen one by one, out of the shape. */
     private static Set<Column> columns(Selection selection) {
-        return selection.cells().stream().map(Cell::column).collect(Collectors.toSet());
+        ColumnSet columns = new ColumnSet();
+        selection.cells().forEach(cell -> columns.add(cell.x(), cell.z()));
+        return columns;
     }
 
     private static Set<Column> arrival(Motion motion, Selection selection, Cell pivot) {
-        Set<Column> columns = new HashSet<>();
+        ColumnSet columns = new ColumnSet();
         for (Column column : selection.columns())
             columns.add(motion.apply(column.at(0), pivot).column());
         return columns;

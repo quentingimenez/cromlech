@@ -5,13 +5,13 @@ package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Changes;
 import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -121,7 +121,7 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
             int[] blocks = tag.getIntArray("blocks").orElseThrow();
             if (blocks.length % NUMBERS != 0)
                 throw new IOException("A block is cut");
-            Map<Cell, ChangeSet.Change<Content>> changes = new LinkedHashMap<>();
+            Changes<Content> changes = new Changes<>();
             for (int at = 0; at < blocks.length; at += NUMBERS)
                 changes.put(cell(blocks, at),
                         new ChangeSet.Change<>(content(states, contents, blocks, at + 3),

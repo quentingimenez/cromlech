@@ -3,7 +3,6 @@
 */
 package io.github.quentingimenez.cromlech.world;
 
-import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -52,8 +51,8 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
 
     @Override
     public BlockState getBlockState(BlockPos pos) {
-        ChangeSet.Change<Content> change = changes.changes().get(new Cell(pos.getX(), pos.getY(), pos.getZ()));
-        return change == null ? level.getBlockState(pos) : change.after().state();
+        Content after = changes.changes().after(pos.getX(), pos.getY(), pos.getZ());
+        return after == null ? level.getBlockState(pos) : after.state();
     }
 
     @Override
@@ -63,8 +62,8 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
 
     @Override
     public @Nullable BlockEntity getBlockEntity(BlockPos pos) {
-        ChangeSet.Change<Content> change = changes.changes().get(new Cell(pos.getX(), pos.getY(), pos.getZ()));
-        return change == null ? level.getBlockEntity(pos) : change.after().createHolder(level, pos);
+        Content after = changes.changes().after(pos.getX(), pos.getY(), pos.getZ());
+        return after == null ? level.getBlockEntity(pos) : after.createHolder(level, pos);
     }
 
     // --- The rest does not change

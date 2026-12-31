@@ -51,7 +51,7 @@ public final class Polygon {
         if (problem.isPresent())
             throw new IllegalArgumentException(problem.get().toString());
 
-        Set<Column> columns = new HashSet<>();
+        ColumnSet columns = new ColumnSet();
         int south = max(corners, Column::z);
         for (int z = min(corners, Column::z); z <= south && columns.size() <= most; z++) {
             addMiddles(columns, corners, z);
@@ -59,6 +59,14 @@ public final class Polygon {
                 addSide(columns, corners.get(i), next(corners, i), z);
         }
         return columns;
+    }
+
+    /** How large it is, without going through its columns. There are at least as many. */
+    public static long area(List<Column> corners) {
+        long twice = 0;
+        for (int i = 0; i < corners.size(); i++)
+            twice += side(corners.getFirst(), corners.get(i), next(corners, i));
+        return Math.abs(twice) / 2;
     }
 
     private static int min(List<Column> corners, ToIntFunction<Column> axis) {
@@ -115,7 +123,7 @@ public final class Polygon {
     }
 
     /** Those of a row which have their middle inside: between the first side which is met and the next one. */
-    private static void addMiddles(Set<Column> columns, List<Column> corners, int z) {
+    private static void addMiddles(ColumnSet columns, List<Column> corners, int z) {
         List<Integer> sides = new ArrayList<>();
         for (int i = 0; i < corners.size(); i++) {
             Column a = corners.get(i);
@@ -130,7 +138,7 @@ public final class Polygon {
     }
 
     /** Those of a row which a side enters: following their edge is not enough. */
-    private static void addSide(Set<Column> columns, Column a, Column b, int z) {
+    private static void addSide(ColumnSet columns, Column a, Column b, int z) {
         if (a.z() > b.z()) {
             addSide(columns, b, a, z);
             return;
@@ -153,8 +161,8 @@ public final class Polygon {
         addRow(columns, (int) Math.max(west, first), (int) Math.min(east, last), z);
     }
 
-    private static void addRow(Set<Column> columns, int west, int east, int z) {
+    private static void addRow(ColumnSet columns, int west, int east, int z) {
         for (int x = west; x <= east; x++)
-            columns.add(new Column(x, z));
+            columns.add(x, z);
     }
 }

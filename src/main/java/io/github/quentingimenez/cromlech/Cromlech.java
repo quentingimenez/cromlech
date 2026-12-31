@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech;
 
 import io.github.quentingimenez.cromlech.command.CromlechCommand;
 import io.github.quentingimenez.cromlech.operation.Workshop;
+import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.tool.Carrying;
 import io.github.quentingimenez.cromlech.tool.Wand;
 import io.github.quentingimenez.cromlech.world.Mark;
@@ -44,6 +45,7 @@ public class Cromlech implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             server.getPlayerList().getPlayers().forEach(Carrying::tick);
             Workshop.of(server).works().tick();
+            Previews.tick(server);
             if (server.getTickCount() % TICKS_PER_SECOND == 0)
                 Workshop.of(server).tick();
         });

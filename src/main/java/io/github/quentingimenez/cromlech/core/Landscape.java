@@ -3,12 +3,10 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
-import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,24 +53,24 @@ public final class Landscape<B> {
 
     private final Soil<B> soil;
     private final Function<Cell, B> world;
-    private final Map<Cell, Change<B>> changes;
+    private final Changes<B> changes;
     /** What is under each surface which was needed, from the top down. */
     private final Map<Surface, List<B>> layers = new HashMap<>();
     private final Map<Column, Optional<Surface>> surfaces = new HashMap<>();
 
-    Landscape(Soil<B> soil, Function<Cell, B> world, Map<Cell, Change<B>> changes) {
+    Landscape(Soil<B> soil, Function<Cell, B> world, Changes<B> changes) {
         this.soil = soil;
         this.world = world;
         this.changes = changes;
     }
 
     private void put(Cell cell, B block) {
-        changes.put(cell, new Change<>(world.apply(cell), block, null));
+        changes.put(cell.x(), cell.y(), cell.z(), world.apply(cell), block, null);
     }
 
     private B after(Cell cell) {
-        Change<B> change = changes.get(cell);
-        return change == null ? world.apply(cell) : change.after();
+        B after = changes.after(cell.x(), cell.y(), cell.z());
+        return after == null ? world.apply(cell) : after;
     }
 
     // --- Where it was
@@ -84,8 +82,8 @@ public final class Landscape<B> {
      *            where it goes: a cellar which moves by one block keeps its room
      */
     void mend(Set<Cell> selected, Set<Cell> taken, Set<Cell> arrivals) {
-        Set<Column> left = new HashSet<>();
-        taken.forEach(cell -> left.add(cell.column()));
+        ColumnSet left = new ColumnSet();
+        taken.forEach(cell -> left.add(cell.x(), cell.z()));
         int bottom = selected.stream().mapToInt(Cell::y).min().orElse(0);
         int top = selected.stream().mapToInt(Cell::y).max().orElse(0);
         Predicate<Cell> isLeft = cell -> selected.contains(cell) && !arrivals.contains(cell);
@@ -123,13 +121,13 @@ public final class Landscape<B> {
 
     /** Water comes back where nothing dry touches it: elsewhere it would run away. */
     private void flood(Set<Cell> selected, Predicate<Cell> isLeft) {
-        Set<Cell> empty = new HashSet<>();
+        CellSet empty = new CellSet();
         for (Cell cell : selected)
             if (isLeft.test(cell) && this.isDry(cell))
                 empty.add(cell);
         // From the bottom up: water lies on water
         List<Cell> cells = new ArrayList<>(empty);
-        Set<Cell> left = new HashSet<>(empty);
+        CellSet left = new CellSet(empty);
         cells.sort(Comparator.comparingInt(Cell::y));
         for (Cell first : cells) {
             if (!left.remove(first))
