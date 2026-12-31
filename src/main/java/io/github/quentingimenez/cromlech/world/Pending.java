@@ -10,6 +10,7 @@ import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.mixin.ServerLevelAccessor;
 import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
@@ -23,11 +24,12 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.BellBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.piston.PistonBaseBlock;
-import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.ticks.LevelChunkTicks;
 import net.minecraft.world.ticks.SavedTick;
+import net.minecraft.world.ticks.ScheduledTick;
+import net.minecraft.world.ticks.TickContainerAccess;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -56,16 +58,29 @@ public record Pending(List<SavedTick<Block>> blocks, List<SavedTick<Fluid>> liqu
      *            those of the cells
      */
     public static Pending of(ServerLevel level, Set<ChunkPos> chunks, Set<Cell> cells) {
-        List<SavedTick<Block>> blocks = new ArrayList<>();
-        List<SavedTick<Fluid>> liquids = new ArrayList<>();
-        for (ChunkPos chunk : chunks) {
-            ChunkAccess.PackedTicks all = level.getChunk(chunk.x(), chunk.z())
-                    .getTicksForSerialization(level.getGameTime());
-            blocks.addAll(all.blocks());
-            liquids.addAll(all.fluids());
-        }
-        return new Pending(blocks, liquids, List.copyOf(((ServerLevelAccessor) level).getBlockEvents()))
+        List<LevelChunk> all = chunks.stream().map(chunk -> level.getChunk(chunk.x(), chunk.z())).toList();
+        long now = level.getGameTime();
+        return new Pending(inOrder(all.stream().map(LevelChunk::getBlockTicks).toList(), now),
+                inOrder(all.stream().map(LevelChunk::getFluidTicks).toList(), now),
+                List.copyOf(((ServerLevelAccessor) level).getBlockEvents()))
                 .to(cell -> cells.contains(cell) ? cell : null);
+    }
+
+    /** The game does first what was asked for first, whatever the chunk: otherwise a clock would change its pace. */
+    private static <T> List<SavedTick<T>> inOrder(List<TickContainerAccess<T>> chunks, long now) {
+        List<SavedTick<T>> all = new ArrayList<>();
+        List<ScheduledTick<T>> known = new ArrayList<>();
+        for (TickContainerAccess<T> chunk : chunks)
+            if (chunk instanceof LevelChunkTicks<T> ticks) {
+                List<ScheduledTick<T>> there = ticks.getAll().toList();
+                known.addAll(there);
+                // Those which were just read from the disk come first
+                List<SavedTick<T>> packed = ticks.pack(now);
+                all.addAll(packed.subList(0, packed.size() - there.size()));
+            }
+        known.sort(Comparator.comparingLong(ScheduledTick::subTickOrder));
+        known.forEach(tick -> all.add(tick.toSavedTick(now)));
+        return all;
     }
 
     /** The same at other places, or nowhere. */

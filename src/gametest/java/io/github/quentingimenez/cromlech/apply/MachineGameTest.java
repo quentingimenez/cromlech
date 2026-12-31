@@ -24,6 +24,7 @@ import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.FrontAndTop;
+import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
@@ -59,6 +60,9 @@ public class MachineGameTest {
     private static final int FAR_AWAY = 6000;
     private static final int BY = 8;
     private static final int UNTIL_IT_ENDS = 70;
+    private static final int WHEREVER = -1;
+    /** The two observers of the clock are not in the same chunk. */
+    private static final int CUT_IN_TWO = 14;
     private static final double CLOSE = 0.02;
     /** What comes back begins again where it was: it is late, and floats a little higher or lower. */
     private static final double CLOSE_ONCE_BACK = 0.4;
@@ -213,13 +217,25 @@ public class MachineGameTest {
                             .setValue(BlockStateProperties.DELAY, 2));
     }, (level, corner) -> level.setBlockAndUpdate(corner.offset(0, 1, 1), Blocks.REDSTONE_BLOCK.defaultBlockState()));
 
-    /** Prepares a test in a place of its own, once all of it is there, then tells it each tick from zero. */
     private static void inRegion(GameTestHelper helper, int machines, Function<BlockPos, IntConsumer> test) {
+        inRegion(helper, machines, WHEREVER, test);
+    }
+
+    /**
+     * Prepares a test in a place of its own, once all of it is there, then tells it each tick from zero.
+     *
+     * @param west
+     *            how far from the west side of a chunk it begins. The game chooses at random where the tests are
+     */
+    private static void inRegion(GameTestHelper helper, int machines, int west, Function<BlockPos, IntConsumer> test) {
         ServerLevel level = helper.getLevel();
         // All close together: each player has the game read hundreds of chunks around
         if (firstPlace == null)
             firstPlace = helper.absolutePos(new BlockPos(0, 1, FAR_AWAY));
         BlockPos place = firstPlace.offset(BETWEEN_TESTS * regions++, 0, 0);
+        if (west != WHEREVER)
+            place = new BlockPos(SectionPos.sectionToBlockCoord(SectionPos.blockToSectionCoord(place.getX())) + west,
+                    place.getY(), place.getZ());
         // The one of the game gives the opposite side
         BlockPos corner = place.subtract(helper.absolutePos(BlockPos.ZERO));
         List<ChunkPos> chunks = ChunkPos.rangeClosed(ChunkPos.containing(place.offset(-BY, 0, -BY)),
@@ -319,10 +335,15 @@ public class MachineGameTest {
     /** Moves one of the two at each of these moments, and goes back after some ticks if there is a number for it. */
     private static void movesAt(GameTestHelper helper, Machine machine, List<Edit> edits, int moments,
             int undoneAfter) {
+        movesAt(helper, machine, edits, moments, undoneAfter, WHEREVER);
+    }
+
+    private static void movesAt(GameTestHelper helper, Machine machine, List<Edit> edits, int moments, int undoneAfter,
+            int west) {
         ServerLevel level = helper.getLevel();
         boolean isCopy = edits.equals(COPY);
         double close = undoneAfter > 0 ? CLOSE_ONCE_BACK : CLOSE;
-        inRegion(helper, 2 * moments, corner -> {
+        inRegion(helper, 2 * moments, west, corner -> {
             List<BlockPos> machines = IntStream.range(0, 2 * moments).mapToObj(i -> corner.offset(0, 0, BETWEEN * i))
                     .toList();
             List<Viewer> viewers = new ArrayList<>();
@@ -416,6 +437,23 @@ public class MachineGameTest {
     @GameTest(maxTicks = 1000)
     public void clocksKeepTheirTime(GameTestHelper helper) {
         movesAt(helper, CLOCK, turned(), 12, -1);
+    }
+
+    /** What the game has to do in one chunk and in the other keeps its order. */
+    @GameTest(maxTicks = 1000)
+    public void clocksAcrossTwoChunksKeepTheirTime(GameTestHelper helper) {
+        movesAt(helper, CLOCK, turned(), 12, -1, CUT_IN_TWO);
+    }
+
+    @GameTest(maxTicks = 1000)
+    public void clocksAcrossTwoChunksComeBack(GameTestHelper helper) {
+        // It begins again every twelve ticks: as late as that, it is on time
+        movesAt(helper, CLOCK, turned(), 12, 12, CUT_IN_TWO);
+    }
+
+    @GameTest(maxTicks = 1000)
+    public void aCopyOfAClockAcrossTwoChunksGoesOn(GameTestHelper helper) {
+        movesAt(helper, CLOCK, COPY, 12, -1, CUT_IN_TWO);
     }
 
     @GameTest(environment = Stage6GameTest.APART, maxTicks = 1000)
