@@ -6,9 +6,14 @@ package io.github.quentingimenez.cromlech.core;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.quentingimenez.cromlech.core.Polygon.Problem;
+import java.awt.geom.Area;
+import java.awt.geom.Path2D;
+import java.awt.geom.Rectangle2D;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -113,6 +118,49 @@ class PolygonTest {
         assertEquals(Optional.of(Problem.TOO_LARGE), Polygon.check(corners(0, 0, 1000, 0, 1000, 999, 0, 999)));
         // Far from the middle of the world, but small
         assertEquals(6, Polygon.columns(corners(far, far, far + 2, far, far + 2, far + 2)).size());
+    }
+
+    /** It is worked out again at each step of the wheel. */
+    @Test
+    void manyCornersAroundALargePlaceTakeNoTime() {
+        List<Column> corners = new ArrayList<>();
+        for (int i = 0; i < 200; i++) {
+            double angle = 2 * Math.PI * i / 200;
+            corners.add(new Column((int) Math.round(499 * Math.cos(angle)), (int) Math.round(499 * Math.sin(angle))));
+        }
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> assertEquals(784_033, Polygon.columns(corners).size()));
+        // Enough to know that there are too many
+        int found = Polygon.columns(corners, 1000).size();
+        assertTrue(found > 1000 && found < 3000, "Found " + found);
+        assertEquals(784_033, Polygon.columns(corners, 784_033).size());
+        // As many as allowed in the first rows, and others after them
+        assertEquals(60, Polygon.columns(corners(0, 0, 9, 0, 9, 9, 0, 9), 50).size());
+    }
+
+    /** Whatever its corners are, it holds what a drawing of it covers. */
+    @Property
+    void itIsWhatADrawingCovers(@ForAll("simplePolygons") List<Column> corners) {
+        Path2D drawing = new Path2D.Double();
+        drawing.moveTo(corners.getFirst().x(), corners.getFirst().z());
+        corners.forEach(corner -> drawing.lineTo(corner.x(), corner.z()));
+        drawing.closePath();
+        Set<Column> covered = new HashSet<>();
+        for (int x = -7; x <= 7; x++)
+            for (int z = -7; z <= 7; z++) {
+                Area common = new Area(drawing);
+                common.intersect(new Area(new Rectangle2D.Double(x - 0.5, z - 0.5, 1, 1)));
+                // A side which only touches the block leaves a line at most
+                if (common.getBounds2D().getWidth() > 1e-6 && common.getBounds2D().getHeight() > 1e-6)
+                    covered.add(new Column(x, z));
+            }
+        assertEquals(covered, Polygon.columns(corners));
+    }
+
+    @Provide
+    Arbitrary<List<Column>> simplePolygons() {
+        Arbitrary<Integer> number = Arbitraries.integers().between(-6, 6);
+        return Combinators.combine(number, number).as(Column::new).list().ofMinSize(3).ofMaxSize(6)
+                .filter(corners -> Polygon.check(corners).isEmpty());
     }
 
     @Property

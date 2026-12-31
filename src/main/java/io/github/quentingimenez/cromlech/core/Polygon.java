@@ -3,6 +3,8 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -40,17 +42,22 @@ public final class Polygon {
 
     /** Every column the polygon touches, when it is drawn between the middles of its corners. */
     public static Set<Column> columns(List<Column> corners) {
+        return columns(corners, Integer.MAX_VALUE);
+    }
+
+    /** The same, up to the first ones over a number: there is no use in finding a million of them to refuse them. */
+    public static Set<Column> columns(List<Column> corners, int most) {
         Optional<Problem> problem = check(corners);
         if (problem.isPresent())
             throw new IllegalArgumentException(problem.get().toString());
 
         Set<Column> columns = new HashSet<>();
-        for (int x = min(corners, Column::x); x <= max(corners, Column::x); x++)
-            for (int z = min(corners, Column::z); z <= max(corners, Column::z); z++) {
-                Column column = new Column(x, z);
-                if (hasMiddle(corners, column) || isOnBorder(corners, column))
-                    columns.add(column);
-            }
+        int south = max(corners, Column::z);
+        for (int z = min(corners, Column::z); z <= south && columns.size() <= most; z++) {
+            addMiddles(columns, corners, z);
+            for (int i = 0; i < corners.size(); i++)
+                addSide(columns, corners.get(i), next(corners, i), z);
+        }
         return columns;
     }
 
@@ -72,12 +79,8 @@ public final class Polygon {
 
     /** Positive on one side of the line from a to b, negative on the other one. */
     private static long side(Column a, Column b, Column point) {
-        return cross(a, b, 2L * point.x(), 2L * point.z());
-    }
-
-    // The point is given in half blocks, to look at the corners of a block without any rounding
-    private static long cross(Column a, Column b, long x, long z) {
-        return (b.x() - (long) a.x()) * (z - 2L * a.z()) - (b.z() - (long) a.z()) * (x - 2L * a.x());
+        return (b.x() - (long) a.x()) * (point.z() - (long) a.z())
+                - (b.z() - (long) a.z()) * (point.x() - (long) a.x());
     }
 
     private static boolean isCrossed(List<Column> corners) {
@@ -111,37 +114,47 @@ public final class Polygon {
         return Math.max(Math.min(a, b), Math.min(c, d)) <= Math.min(Math.max(a, b), Math.max(c, d));
     }
 
-    // Counts the sides met on the way to the east
-    private static boolean hasMiddle(List<Column> corners, Column column) {
-        boolean isInside = false;
+    /** Those of a row which have their middle inside: between the first side which is met and the next one. */
+    private static void addMiddles(Set<Column> columns, List<Column> corners, int z) {
+        List<Integer> sides = new ArrayList<>();
         for (int i = 0; i < corners.size(); i++) {
             Column a = corners.get(i);
             Column b = next(corners, i);
-            if (a.z() > column.z() != b.z() > column.z() && side(a, b, column) > 0 == b.z() > a.z())
-                isInside = !isInside;
+            if (a.z() > z != b.z() > z)
+                sides.add(
+                        a.x() + (int) Math.ceilDiv((b.x() - (long) a.x()) * (z - (long) a.z()), b.z() - (long) a.z()));
         }
-        return isInside;
+        Collections.sort(sides);
+        for (int i = 0; i < sides.size(); i += 2)
+            addRow(columns, sides.get(i), sides.get(i + 1) - 1, z);
     }
 
-    private static boolean isOnBorder(List<Column> corners, Column column) {
-        for (int i = 0; i < corners.size(); i++)
-            if (goesThrough(corners.get(i), next(corners, i), column))
-                return true;
-        return false;
+    /** Those of a row which a side enters: following their edge is not enough. */
+    private static void addSide(Set<Column> columns, Column a, Column b, int z) {
+        if (a.z() > b.z()) {
+            addSide(columns, b, a, z);
+            return;
+        }
+        if (z < a.z() || z > b.z())
+            return;
+        int west = Math.min(a.x(), b.x());
+        int east = Math.max(a.x(), b.x());
+        if (a.z() == b.z()) {
+            addRow(columns, west, east, z);
+            return;
+        }
+        // Where the side comes in the row and where it goes out, in half blocks to look at the edges without rounding
+        long width = b.x() - (long) a.x();
+        long depth = b.z() - (long) a.z();
+        long in = width * (2 * (z - (long) a.z()) - 1);
+        long out = width * (2 * (z - (long) a.z()) + 1);
+        long first = a.x() + Math.floorDiv(Math.min(in, out) - depth, 2 * depth) + 1;
+        long last = a.x() + Math.ceilDiv(Math.max(in, out) + depth, 2 * depth) - 1;
+        addRow(columns, (int) Math.max(west, first), (int) Math.min(east, last), z);
     }
 
-    /** Whether a side enters the square of a column: following its edge is not enough. */
-    private static boolean goesThrough(Column a, Column b, Column column) {
-        if (!overlap(a.x(), b.x(), column.x(), column.x()) || !overlap(a.z(), b.z(), column.z(), column.z()))
-            return false;
-        boolean hasLeft = false;
-        boolean hasRight = false;
-        for (int dx = -1; dx <= 1; dx += 2)
-            for (int dz = -1; dz <= 1; dz += 2) {
-                long side = cross(a, b, 2L * column.x() + dx, 2L * column.z() + dz);
-                hasLeft |= side > 0;
-                hasRight |= side < 0;
-            }
-        return hasLeft && hasRight;
+    private static void addRow(Set<Column> columns, int west, int east, int z) {
+        for (int x = west; x <= east; x++)
+            columns.add(new Column(x, z));
     }
 }

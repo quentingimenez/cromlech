@@ -38,7 +38,7 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         checkLoaded(project.added().stream().map(pos -> Content.cell(pos).column()).toList(), NEXT, level);
         BlockFilter ignored = new BlockFilter(project.ignored());
         Height height = project.height().orElseGet(() -> guessHeight(points, columns, level, ignored));
-        long volume = columns.size() * (long) (height.top() - height.bottom() + 1);
+        long volume = columns.size() * (height.top() - (long) height.bottom() + 1);
         if (volume > largestVolume)
             throw new Refusal("too_large", volume, largestVolume);
 
@@ -82,7 +82,11 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
             Optional<Polygon.Problem> problem = Polygon.check(corners);
             if (problem.isPresent())
                 throw new Refusal("polygon." + problem.get().name().toLowerCase(Locale.ROOT));
-            return Polygon.columns(corners);
+            Set<Column> columns = Polygon.columns(corners, largestVolume);
+            // Before it is told to be too far: no walk would help
+            if (columns.size() > largestVolume)
+                throw new Refusal("polygon.too_large");
+            return columns;
         }
         int west = corners.stream().mapToInt(Column::x).min().orElseThrow();
         int east = corners.stream().mapToInt(Column::x).max().orElseThrow();

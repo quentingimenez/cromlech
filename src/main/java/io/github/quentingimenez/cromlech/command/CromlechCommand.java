@@ -176,13 +176,14 @@ public final class CromlechCommand {
                                                 .points().size()))))));
         root.then(literal("height").requires(CromlechPermission.USE.toRequirement())
                 .then(edits("auto", "height.auto", (player, context) -> Edit.height(Optional.empty())))
-                .then(argument("bottom", IntegerArgument.integer())
-                        .then(argument("top", IntegerArgument.integer()).executes(run((workshop, player, context) -> {
-                            Height height = new Height(IntegerArgument.getInteger(context, "bottom"),
-                                    IntegerArgument.getInteger(context, "top"));
-                            edit(workshop, player, Edit.height(Optional.of(height)));
-                            return text("height.set", height.bottom(), height.top());
-                        })))));
+                .then(argument("bottom", IntegerArgument.integer(Height.LOWEST, Height.HIGHEST))
+                        .then(argument("top", IntegerArgument.integer(Height.LOWEST, Height.HIGHEST))
+                                .executes(run((workshop, player, context) -> {
+                                    Height height = new Height(IntegerArgument.getInteger(context, "bottom"),
+                                            IntegerArgument.getInteger(context, "top"));
+                                    edit(workshop, player, Edit.height(Optional.of(height)));
+                                    return text("height.set", height.bottom(), height.top());
+                                })))));
         root.then(
                 literal("ignore")
                         .requires(CromlechPermission.USE.toRequirement()).then(
