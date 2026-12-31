@@ -19,6 +19,7 @@ import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -237,6 +238,21 @@ public class Stage6GameTest {
         helper.assertTrue(now.getPassengers().equals(List.of(pig)) && pig.getVehicle() == now,
                 "In the boat: " + now.getPassengers() + ", the pig is in " + pig.getVehicle());
         helper.assertTrue(now.blockPosition().equals(helper.absolutePos(new BlockPos(6, 2, 2))), "The boat moved");
+        leave(viewer);
+    }
+
+    @GameTest(environment = APART)
+    public void furnaceCartsPushTheRightWay(GameTestHelper helper) {
+        floor(helper);
+        MinecartFurnace cart = helper.spawn(EntityTypes.FURNACE_MINECART, new BlockPos(2, 2, 2));
+        cart.push = new Vec3(1, 0, 0);
+        Viewer viewer = choose(helper, Edit.move(BY, false), Edit.turn(1));
+        carryOut(viewer, Order.Kind.APPLY);
+        Vec3 push = ((MinecartFurnace) helper.getLevel().getEntity(cart.getUUID())).push;
+        helper.assertTrue(push.closerThan(new Vec3(0, 0, 1), 0.01), "Turned: " + push);
+        carryOut(viewer, Order.Kind.UNDO);
+        push = ((MinecartFurnace) helper.getLevel().getEntity(cart.getUUID())).push;
+        helper.assertTrue(push.closerThan(new Vec3(1, 0, 0), 0.01), "Back: " + push);
         leave(viewer);
     }
 
