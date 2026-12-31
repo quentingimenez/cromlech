@@ -53,4 +53,11 @@ class LimitsTest {
         assertEquals(Limits.DEFAULT, this.read("largest_selection=5\nhistory_megabytes=\\u00zz"));
         assertEquals(Limits.DEFAULT, Limits.read(folder));
     }
+
+    /** A small limit counts for the small projects too, which are worked out in one tick. */
+    @Test
+    void aSmallLimitIsKeptAtOnceToo() {
+        assertEquals(1000, new Limits(1000, 100, 500).atOnce(4096));
+        assertEquals(4096, Limits.DEFAULT.atOnce(4096));
+    }
 }

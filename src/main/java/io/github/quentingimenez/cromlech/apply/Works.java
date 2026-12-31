@@ -197,7 +197,7 @@ public final class Works {
         try {
             Scene scene = new Scene(request.level());
             Order order = new Preparation(scene, history, server.registryAccess()).prepare(request,
-                    Workshop.LARGEST_AT_ONCE);
+                    Limits.current().atOnce(Workshop.LARGEST_AT_ONCE));
             if (order.chunks().stream().anyMatch(chunk -> Frozen.holds(order.level(), chunk.pack())))
                 throw new Refusal("busy");
             return Checked.of(order, scene);

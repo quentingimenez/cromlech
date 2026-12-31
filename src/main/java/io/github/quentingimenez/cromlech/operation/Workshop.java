@@ -223,7 +223,7 @@ public final class Workshop {
     /** What a project would change, when it is small enough to know it at once. */
     public Plan plan(Project project) throws Refusal {
         try {
-            return Plan.of(project, new Scene(this.level(project)), LARGEST_AT_ONCE);
+            return Plan.of(project, new Scene(this.level(project)), Limits.current().atOnce(LARGEST_AT_ONCE));
         } catch (RuntimeException defect) {
             // Every step of the wheel and every arrival of a player goes through here: a defect must not stop the
             // server
@@ -346,7 +346,8 @@ public final class Workshop {
 
     private Selection.Shape shape(ServerPlayer player, Project project) throws Refusal {
         try {
-            return Selection.of(project, new Scene(this.level(project)), LARGEST_AT_ONCE).shape();
+            return Selection.of(project, new Scene(this.level(project)), Limits.current().atOnce(LARGEST_AT_ONCE))
+                    .shape();
         } catch (TooLarge large) {
             Sketch known = this.session(player.getUUID()).sketch;
             if (known == null || !known.isShapeOf(project))

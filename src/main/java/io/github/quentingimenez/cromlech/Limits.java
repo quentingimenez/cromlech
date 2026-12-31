@@ -47,6 +47,16 @@ public record Limits(int largestSelection, int historyChanges, int historyMegaby
         return current;
     }
 
+    /**
+     * How large a project may be to be worked out in one tick.
+     *
+     * @param most
+     *            whatever is allowed
+     */
+    public int atOnce(int most) {
+        return Math.min(most, largestSelection);
+    }
+
     static void initialize() {
         current = read(FabricLoader.getInstance().getConfigDir().resolve(Cromlech.MOD_ID + ".properties"));
     }
