@@ -247,6 +247,44 @@ class LandscapeTest {
         this.assertFlat(0, "Next to a canal");
     }
 
+    /** Its floor is one step higher than the grass, and the wall between them stands right next to the hole. */
+    @Test
+    void theCellarOfTheNextHouseIsNotTheLand() {
+        for (int depth = 1; depth <= 4; depth++) {
+            ground.pieces.clear();
+            this.land((x, z) -> 0);
+            for (int x = 5; x <= 12; x++)
+                for (int z = -8; z <= 12; z++)
+                    for (int y = -depth; y <= 5; y++)
+                        ground.set(new Cell(x, y, z), x == 5 || y == 1 || y == 5 ? PLANKS : Piece.AIR);
+            go(this.house(0, 3), by(0, 40, 0), false);
+            this.assertFlat(0, "Next to a cellar of " + depth);
+        }
+    }
+
+    /** Most of what is around is a floor over a cellar: the little grass there is tells how high the land is. */
+    @Test
+    void aFewBlocksUnderTheSkyAreWorthMoreThanManyCaves() {
+        this.land((x, z) -> 0);
+        for (int x = -8; x <= 12; x++)
+            for (int z = -1; z <= 12; z++)
+                for (int y = -2; y <= 0; y++)
+                    ground.set(new Cell(x, y, z), y == 0 ? PLANKS : Piece.AIR);
+        go(this.house(0, 3), by(0, 40, 0), false);
+        this.assertFlat(0, "Over cellars");
+    }
+
+    /** A stall under the roof of a market, on a terrace: the lower land next to it is the only one under the sky. */
+    @Test
+    void theFloorOfAHallIsTheLand() {
+        this.land((x, z) -> x < -1 ? -5 : 0);
+        for (int x = -1; x <= 12; x++)
+            for (int z = -8; z <= 12; z++)
+                ground.set(new Cell(x, 8, z), PLANKS);
+        go(this.house(0, 3), by(0, 40, 0), false);
+        this.assertFlat(0, "In a hall");
+    }
+
     /** Large enough for the middle to be far from all that is known. */
     @Test
     void aLargeHoleIsFilledToo() {

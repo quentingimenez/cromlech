@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.Nullable;
 
 /** Fills the hole a building leaves like the land around it, and holds the building up where it arrives. */
@@ -189,7 +190,7 @@ public final class Landscape<B> {
                     && (isInRock ? all[number].height < top : all[number].isRock || all[number].height > top + 1))
                 all[number] = null;
         // Under a floor which is as low as the land, there is a cave: one walks on the floor
-        int middle = middle(all);
+        int middle = middle(sure(all));
         for (int number = grid.inside(); number < all.length; number++)
             if (all[number] != null && all[number].cover <= middle)
                 all[number] = null;
@@ -202,19 +203,32 @@ public final class Landscape<B> {
         return hill(grid, seen);
     }
 
-    private static int middle(@Nullable Surface[] land) {
-        int[] sorted = Arrays.stream(land).filter(Objects::nonNull).mapToInt(Surface::height).sorted().toArray();
+    /** What is under the sky, or under a roof which is high over it: under a floor, it may be a cellar. */
+    private static Set<Surface> sure(@Nullable Surface[] land) {
+        Set<Surface> all = Arrays.stream(land).filter(Objects::nonNull).collect(Collectors.toSet());
+        Set<Surface> open = all.stream().filter(surface -> surface.cover == NO_COVER).collect(Collectors.toSet());
+        int floor = middle(open.isEmpty() ? all : open) + WALL;
+        Set<Surface> sure = all.stream().filter(surface -> surface.cover > floor).collect(Collectors.toSet());
+        return sure.isEmpty() ? all : sure;
+    }
+
+    private static int middle(Set<Surface> land) {
+        int[] sorted = land.stream().mapToInt(Surface::height).sorted().toArray();
         return sorted.length == 0 ? 0 : sorted[sorted.length / 2];
     }
 
-    /** What is near the middle height, and all that goes on from there without a cliff: a steep hill is still land. */
+    /**
+     * What is near the middle height, and all that goes on from there without a cliff: a steep hill is still land, and
+     * so is what one walks to under a roof.
+     */
     private static @Nullable Surface[] hill(Grid grid, @Nullable Surface[] seen) {
-        int middle = middle(seen);
+        Set<Surface> sure = sure(seen);
+        int middle = middle(sure);
         @Nullable
         Surface[] hill = new Surface[seen.length];
         List<Integer> open = new ArrayList<>();
         for (int number = 0; number < seen.length; number++)
-            if (seen[number] != null && Math.abs(seen[number].height - middle) <= STEEPEST) {
+            if (sure.contains(seen[number]) && Math.abs(seen[number].height - middle) <= STEEPEST) {
                 hill[number] = seen[number];
                 open.add(number);
             }
