@@ -136,8 +136,8 @@ record JavaGameClient(ClientGameTestContext context, TestSingleplayerContext wor
 
     @Override
     public void clickFromMiddle(double x, double y) {
-        int[] size = context.computeOnClient(client -> new int[]{client.getWindow().getGuiScaledWidth(),
-                client.getWindow().getGuiScaledHeight()});
+        int[] size = context.computeOnClient(
+                client -> new int[]{client.getWindow().getGuiScaledWidth(), client.getWindow().getGuiScaledHeight()});
         this.click(size[0] / 2.0 + x, size[1] / 2.0 + y);
     }
 }

@@ -7,6 +7,7 @@
     "CommandSourceStackAccessor",
     "EntityStorageAccessor",
     "PersistentEntitySectionManagerAccessor",
+    "SavedDataStorageMixin",
     "ServerCommonPacketListenerImplMixin",
     "ServerGamePacketListenerImplMixin"
   ],
