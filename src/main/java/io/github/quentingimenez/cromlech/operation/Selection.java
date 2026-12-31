@@ -13,15 +13,22 @@ import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.BlockFilter;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** The blocks a project chooses in the world as it is now. */
@@ -37,8 +44,8 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         checkLoaded(columns, NEXT, level);
         // They may be anywhere, whatever the shape
         checkLoaded(project.added().stream().map(pos -> Content.cell(pos).column()).toList(), NEXT, level);
-        BlockFilter ignored = new BlockFilter(project.ignored());
-        Height height = project.height().orElseGet(() -> guessHeight(points, columns, level, ignored));
+        Predicate<BlockPos> isLeft = left(project, level);
+        Height height = project.height().orElseGet(() -> guessHeight(points, columns, level, isLeft));
         long volume = columns.size() * (height.top() - (long) height.bottom() + 1);
         if (volume > largestVolume)
             throw new Refusal("too_large", volume, largestVolume);
@@ -46,11 +53,26 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         Set<Cell> cells = new HashSet<>();
         for (Column column : columns)
             for (int y = height.bottom(); y <= height.top(); y++)
-                if (!ignored.test(level.getBlockState(new BlockPos(column.x(), y, column.z()))))
+                if (!isLeft.test(new BlockPos(column.x(), y, column.z())))
                     cells.add(column.at(y));
         project.removed().forEach(pos -> cells.remove(Content.cell(pos)));
         project.added().forEach(pos -> cells.add(Content.cell(pos)));
         return new Selection(columns, height.bottom(), height.top(), cells);
+    }
+
+    /** Whether a block is not of the building: ignored everywhere, or there before it came, and still there. */
+    private static Predicate<BlockPos> left(Project project, ServerLevel level) {
+        BlockFilter ignored = new BlockFilter(project.ignored());
+        Map<Cell, Block> land = new HashMap<>();
+        project.land()
+                .forEach((name, places) -> Optional.ofNullable(Identifier.tryParse(name))
+                        .flatMap(BuiltInRegistries.BLOCK::getOptional)
+                        .ifPresent(block -> places.forEach(cell -> land.put(cell, block))));
+        return pos -> {
+            BlockState state = level.getBlockState(pos);
+            Block before = land.get(Content.cell(pos));
+            return ignored.test(state) || before != null && WorldPalette.isSame(before, state.getBlock());
+        };
     }
 
     /** Reading a far place would load it, or even create it, and stop the server for seconds. */
@@ -105,13 +127,13 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
 
     // From the lowest point up to the first layer with nothing in it: the points are often all on the ground
     private static Height guessHeight(List<BlockPos> points, Set<Column> columns, ServerLevel level,
-            BlockFilter ignored) {
+            Predicate<BlockPos> isLeft) {
         int bottom = points.stream().mapToInt(BlockPos::getY).min().orElseThrow();
         int highest = points.stream().mapToInt(BlockPos::getY).max().orElseThrow();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         return new Height(bottom, Layers.top(highest, level.getMaxY(), y -> columns.stream().anyMatch(column -> {
-            BlockState state = level.getBlockState(pos.set(column.x(), y, column.z()));
-            return !state.isAir() && !ignored.test(state);
+            pos.set(column.x(), y, column.z());
+            return !level.getBlockState(pos).isAir() && !isLeft.test(pos);
         })));
     }
 

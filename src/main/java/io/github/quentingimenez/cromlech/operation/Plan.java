@@ -10,19 +10,25 @@ import io.github.quentingimenez.cromlech.core.Landscape;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
 import io.github.quentingimenez.cromlech.core.Planner;
+import io.github.quentingimenez.cromlech.core.Runs;
 import io.github.quentingimenez.cromlech.core.Segment;
 import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.state.BlockState;
 
 /** A project with the world as it is now: what is chosen, and what would change. */
 public record Plan(Project project, ServerLevel level, Selection selection, Cell pivot, ChangeSet<Content> changes) {
@@ -59,7 +65,26 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
         return project.withPoints(moved.apply(project.points()))
                 .withExceptions(moved.apply(project.added()), moved.apply(project.removed()))
                 .withHeight(Optional.of(new Height(selection.bottom() + up, selection.top() + up)))
-                .withMotion(Motion.NONE, false);
+                .withMotion(Motion.NONE, false).withLand(this.landAfter());
+    }
+
+    /** What will be inside the outline without having come with the building. */
+    private Map<String, Runs> landAfter() {
+        Map<String, List<Cell>> land = new HashMap<>();
+        for (Column column : selection.columns())
+            for (int y = selection.bottom(); y <= selection.top(); y++) {
+                Cell from = column.at(y);
+                if (selection.cells().contains(from) && !level.getBlockState(Content.pos(from)).isAir())
+                    continue;
+                Cell to = project.motion().apply(from, pivot);
+                ChangeSet.Change<Content> change = changes.changes().get(to);
+                BlockState there = change == null ? level.getBlockState(Content.pos(to)) : change.after().state();
+                if (!there.isAir())
+                    land.computeIfAbsent(BuiltInRegistries.BLOCK.getKey(there.getBlock()).toString(),
+                            name -> new ArrayList<>()).add(to);
+            }
+        return land.entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, places -> Runs.of(places.getValue())));
     }
 
     /** Also those of the blocks chosen one by one, out of the shape. */

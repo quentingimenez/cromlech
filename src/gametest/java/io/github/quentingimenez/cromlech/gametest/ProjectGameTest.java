@@ -7,6 +7,7 @@ import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.core.Runs;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Selection;
 import io.github.quentingimenez.cromlech.operation.Workshop;
@@ -20,6 +21,7 @@ import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.tool.Wand;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -260,7 +262,8 @@ public class ProjectGameTest {
                 List.of(new BlockPos(1, 2, 3), new BlockPos(-4, 5, 6), new BlockPos(7, -8, 9)),
                 Optional.of(new Height(-3, 12)), List.of("#minecraft:leaves", "minecraft:dirt"),
                 List.of(new BlockPos(10, 11, 12)), List.of(new BlockPos(13, 14, 15)),
-                new Motion(3, true, new Cell(16, -17, 18)), true, true);
+                new Motion(3, true, new Cell(16, -17, 18)), true, true,
+                Map.of("minecraft:stone", new Runs(List.of(19, 20, -21, 22))));
         JsonElement saved = Project.CODEC.encodeStart(JsonOps.INSTANCE, project).getOrThrow();
         helper.assertTrue(Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow().equals(project),
                 "Not the same once read: " + saved);

@@ -8,6 +8,7 @@ import com.mojang.serialization.JsonOps;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Report;
 import io.github.quentingimenez.cromlech.apply.Works;
+import io.github.quentingimenez.cromlech.core.Runs;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Selection;
@@ -18,6 +19,7 @@ import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -257,6 +259,51 @@ public class Stage2GameTest {
             done(viewer, Order.Kind.APPLY);
         }
         helper.assertBlockPresent(Blocks.GOLD_BLOCK, ONE);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** A leaf where the open air of the building arrives: it neither goes away nor leaves with the building. */
+    @GameTest
+    public void whatWasThereStaysThere(GameTestHelper helper) {
+        BlockPos leaf = ONE.offset(2, 1, 0);
+        helper.setBlock(ONE, Blocks.OAK_PLANKS);
+        helper.setBlock(ONE.east(), Blocks.OAK_PLANKS);
+        helper.setBlock(ONE.above(), Blocks.OAK_PLANKS);
+        helper.setBlock(ONE.offset(1, 1, 1), Blocks.OAK_PLANKS);
+        helper.setBlock(leaf, Blocks.GRASS_BLOCK);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(ONE, ONE.offset(1, 1, 1));
+        viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
+        Project before = project(viewer);
+        done(viewer, Order.Kind.APPLY);
+        helper.assertBlockPresent(Blocks.GRASS_BLOCK, leaf);
+        // Not the planks of the other row, which were there and moved
+        helper.assertTrue(
+                project(viewer).land().equals(
+                        Map.of("minecraft:grass_block", Runs.of(List.of(Content.cell(helper.absolutePos(leaf)))))),
+                "Left there: " + project(viewer).land());
+        // Without light, it is still what was there
+        helper.setBlock(leaf, Blocks.DIRT);
+        viewer.edit(Edit.move(new BlockPos(0, 0, 2), false));
+        done(viewer, Order.Kind.APPLY);
+        helper.assertBlockPresent(Blocks.DIRT, leaf);
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, ONE.offset(1, 1, 2));
+        helper.assertBlockPresent(Blocks.AIR, leaf.south(2));
+        done(viewer, Order.Kind.UNDO);
+        viewer.edit(Edit.resetMotion());
+        done(viewer, Order.Kind.UNDO);
+        helper.assertTrue(project(viewer).equals(before), "The project did not come back: " + project(viewer));
+
+        // What is built there since belongs to the building
+        done(viewer, Order.Kind.REDO);
+        helper.setBlock(leaf, Blocks.BRICKS);
+        viewer.edit(Edit.move(new BlockPos(0, 0, 2), false));
+        done(viewer, Order.Kind.APPLY);
+        helper.assertBlockPresent(Blocks.AIR, leaf);
+        helper.assertBlockPresent(Blocks.BRICKS, leaf.south(2));
+        viewer.edit(Edit.clearPoints());
+        helper.assertTrue(project(viewer).land().isEmpty(), "The next building has the land of this one");
         Viewer.leave(viewer);
         helper.succeed();
     }
