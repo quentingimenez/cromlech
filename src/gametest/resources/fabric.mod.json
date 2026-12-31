@@ -6,6 +6,7 @@
   "environment": "*",
   "entrypoints": {
     "main": [
+      "io.github.quentingimenez.cromlech.gametest.CrashTest",
       "io.github.quentingimenez.cromlech.gametest.HorizonTest"
     ],
     "fabric-gametest": [

@@ -197,6 +197,29 @@ final class PreviewScenario {
         this.goBack();
     }
 
+    /** This time for real: everybody sees it, then it comes back. */
+    void applyAndUndo() {
+        Map<String, String> before = this.world();
+        BlockPos moved = CHEST.north(3);
+        owner.type("cromlech after");
+        owner.type("cromlech apply");
+        this.pictures("8_applied");
+        check("applied", owner, moved, "chest");
+        check("applied", owner, CHEST, "air");
+        if (guest != null)
+            check("applied", guest, moved, "chest");
+        String holds = this.world().get(moved.toShortString());
+        if (!holds.contains("diamond"))
+            failed.add("The chest arrived without its items: " + holds);
+        owner.type("cromlech undo");
+        this.pictures("8_undone");
+        checkBefore("undone");
+        checkSame("the world undone", this.world(), before);
+        if (!failed.isEmpty())
+            throw new AssertionError(String.join("\n", failed));
+        Cromlech.LOGGER.info("Preview: every check passed after apply and undo");
+    }
+
     /** The last thing before the player leaves: it is shown. */
     void prepareToLeave() {
         owner.type("cromlech before");

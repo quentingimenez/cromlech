@@ -3,6 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.apply;
 
+import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
@@ -426,14 +427,18 @@ public class ApplyGameTest {
                 .resolve(number + (isOpen ? ".open.nbt" : ".nbt"));
     }
 
-    @GameTest(maxTicks = 200)
+    // The ticks of the tests do not wait for the disk
+    @GameTest(maxTicks = 4000)
     public void theDiskIsToldBeforeAndAfter(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
         helper.assertTrue(Files.exists(file(helper, number, true)), "Not written before");
+        long start = System.nanoTime();
         helper.succeedWhen(() -> {
             helper.assertTrue(Files.exists(file(helper, number, false)) && !Files.exists(file(helper, number, true)),
                     "Still open");
+            Cromlech.LOGGER.info("Closed after {} ms, {} ticks", (System.nanoTime() - start) / 1_000_000,
+                    helper.getTick());
             Viewer.leave(viewer);
         });
     }
@@ -482,13 +487,8 @@ public class ApplyGameTest {
         helper.succeed();
     }
 
-    @GameTest
-    public void aFailurePutsEverythingBack(GameTestHelper helper) {
-        Viewer viewer = prepare(helper);
-        ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(WALL.above().north()), Direction.NORTH);
-        helper.getLevel().addFreshEntity(frame);
-        Order order = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
-        // Fails once, with half of the blocks written
+    /** Fails once, with half of the blocks written. */
+    private static Order failing(Order order) {
         Map<Cell, Change<Content>> changes = new LinkedHashMap<>(order.changes().changes()) {
             private static final long serialVersionUID = 1;
             private boolean hasFailed = false;
@@ -505,8 +505,36 @@ public class ApplyGameTest {
                 }
             }
         };
-        Order failing = new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
+        return new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
                 new ChangeSet<>(changes), order.decorations(), order.report());
+    }
+
+    /** The disk does not have the first change yet: its file must outlive the failure of the second one. */
+    @GameTest
+    public void aFailedUndoKeepsTheEntry(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        Order undo = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.UNDO, null));
+        viewer.cannot("failed", () -> {
+            works(viewer).carryOut(viewer.player, failing(undo));
+            return null;
+        });
+        assertMoved(helper, true, 3);
+        helper.assertTrue(Files.exists(file(helper, number, true)), "The file of the first change is gone");
+        helper.assertFalse(works(viewer).history().get(number).isUndone(), "Told as undone");
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        assertMoved(helper, false, 3);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aFailurePutsEverythingBack(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(WALL.above().north()), Direction.NORTH);
+        helper.getLevel().addFreshEntity(frame);
+        Order order = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
+        Order failing = failing(order);
         viewer.cannot("failed", () -> {
             works(viewer).carryOut(viewer.player, failing);
             return null;

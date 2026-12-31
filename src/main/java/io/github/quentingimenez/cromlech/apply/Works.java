@@ -233,11 +233,14 @@ public final class Works {
                 ? new Entry(order.number(), history.nextStep(), player.getUUID(), player.getPlainTextName(), now, false,
                         version(), order.before(), order.after())
                 : old.flipped(history.nextStep(), now);
+        // The disk may still need what this file tells: it comes back if the change fails
+        Saved unfinished = null;
         try {
+            if (history.open().contains(order.number()))
+                unfinished = history.read(order.number(), server.registryAccess());
             history.write(new Saved(entry, order.changes(), order.decorations()));
         } catch (IOException | RuntimeException exception) {
             Cromlech.LOGGER.error("The history cannot be written: nothing was changed", exception);
-            history.drop(order.number(), old);
             throw new Refusal("cannot_save");
         }
         List<Decoration> taken = new ArrayList<>();
@@ -252,12 +255,24 @@ public final class Works {
         } catch (RuntimeException failure) {
             Cromlech.LOGGER.error("The change failed: everything is put back", failure);
             this.putBack(order, taken);
-            history.drop(order.number(), old);
+            this.forget(order.number(), old, unfinished);
             throw new Refusal("failed");
         }
         this.closeMenus(order.level());
         unsaved.add(order.number());
         this.follow(entry);
+    }
+
+    private void forget(int number, @Nullable Entry old, @Nullable Saved unfinished) {
+        if (unfinished == null) {
+            history.drop(number, old);
+            return;
+        }
+        try {
+            history.write(unfinished);
+        } catch (IOException exception) {
+            Cromlech.LOGGER.error("Entry {} of the history could not be put back", number, exception);
+        }
     }
 
     private void putBack(Order order, List<Decoration> taken) {

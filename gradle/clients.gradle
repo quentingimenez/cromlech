@@ -24,6 +24,13 @@ loom.runs {
 		property "cromlech.scenarios", scenarios
 		programArgs "nogui"
 	}
+	crash {
+		server()
+		source sourceSets.gametest
+		runDir "build/run/crash"
+		property "cromlech.crash", "true"
+		programArgs "nogui"
+	}
 	clientGameTest {
 		property "cromlech.scenarios", scenarios
 	}
@@ -74,3 +81,30 @@ tasks.register("clients") {
 
 // Two games at once would slow each other down
 tasks.named("runClientGameTest") { mustRunAfter "runHorizon" }
+
+// Each start checks what the kill before left, then is killed in turn
+def crashRun = file("build/run/crash")
+def starts = 9
+tasks.named("runCrash") {
+	description = "Kills the server while it changes the world, again and again, and checks that nothing is lost."
+	group = "verification"
+	ignoreExitValue = true
+	doFirst {
+		delete crashRun
+		crashRun.mkdirs()
+		new File(crashRun, "eula.txt").text = "eula=true\n"
+		new File(crashRun, "server.properties").text = """\
+			server-ip=127.0.0.1
+			server-port=0
+			online-mode=false
+			difficulty=peaceful
+			level-type=minecraft\\:flat
+			generate-structures=false
+			""".stripIndent()
+	}
+	doLast {
+		(starts - 1).times { exec() }
+		if (!new File(crashRun, "passed.txt").exists())
+			throw new GradleException("Something was lost, or was there twice")
+	}
+}
