@@ -18,6 +18,7 @@ import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.item.Item;
@@ -253,6 +254,22 @@ public class Stage6GameTest {
         carryOut(viewer, Order.Kind.UNDO);
         push = ((MinecartFurnace) helper.getLevel().getEntity(cart.getUUID())).push;
         helper.assertTrue(push.closerThan(new Vec3(1, 0, 0), 0.01), "Back: " + push);
+        leave(viewer);
+    }
+
+    @GameTest(environment = APART)
+    public void whatFallsTurnsToo(GameTestHelper helper) {
+        floor(helper);
+        FallingBlockEntity anvil = FallingBlockEntity.fall(helper.getLevel(), helper.absolutePos(new BlockPos(2, 3, 2)),
+                Blocks.ANVIL.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST));
+        Viewer viewer = choose(helper, Edit.move(BY, false), Edit.turn(1));
+        for (Order.Kind kind : List.of(Order.Kind.APPLY, Order.Kind.UNDO)) {
+            carryOut(viewer, kind);
+            Direction facing = ((FallingBlockEntity) helper.getLevel().getEntity(anvil.getUUID())).getBlockState()
+                    .getValue(BlockStateProperties.HORIZONTAL_FACING);
+            helper.assertTrue(facing == (kind == Order.Kind.APPLY ? Direction.SOUTH : Direction.EAST),
+                    kind + ": " + facing);
+        }
         leave(viewer);
     }
 

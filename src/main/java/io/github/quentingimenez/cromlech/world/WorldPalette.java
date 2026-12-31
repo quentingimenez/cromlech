@@ -90,7 +90,7 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
                 isMoving(block) ? turnedOnItsWay(block.data(), motion) : block.data());
     }
 
-    private static BlockState turned(BlockState block, Motion motion) {
+    static BlockState turned(BlockState block, Motion motion) {
         BlockState state = motion.isMirrored() ? mirrored(block) : block;
         return withSides(state.rotate(rotation(motion)), block, motion);
     }
