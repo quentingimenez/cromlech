@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
@@ -81,6 +82,11 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
     }
 
     public void write(ServerLevel level, BlockPos pos) {
+        // Nobody looks in this one yet: nothing would ever close it
+        if (state.is(Blocks.BARREL) && state.getValue(BlockStateProperties.OPEN)) {
+            new Content(state.setValue(BlockStateProperties.OPEN, false), data).write(level, pos);
+            return;
+        }
         level.setBlock(pos, state, AS_IT_IS);
         BlockEntity holder = this.createHolder(level, pos);
         if (holder != null) {

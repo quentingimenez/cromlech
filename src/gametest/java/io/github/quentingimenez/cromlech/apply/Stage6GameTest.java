@@ -32,6 +32,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
 import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
@@ -402,6 +403,24 @@ public class Stage6GameTest {
             helper.assertTrue(copied == 0, "An empty frame gives " + copied);
             leave(viewer);
         });
+    }
+
+    /** Nobody looks in the new one: nothing would ever close it. */
+    @GameTest(environment = APART)
+    public void anOpenBarrelIsClosed(GameTestHelper helper) {
+        floor(helper);
+        BlockPos barrel = new BlockPos(2, 2, 3);
+        put(helper, barrel, Blocks.BARREL.defaultBlockState());
+        Viewer viewer = choose(helper, Edit.move(BY, false));
+        for (Order.Kind kind : List.of(Order.Kind.APPLY, Order.Kind.UNDO)) {
+            BlockPos from = kind == Order.Kind.APPLY ? barrel : barrel.offset(BY);
+            BlockPos to = kind == Order.Kind.APPLY ? barrel.offset(BY) : barrel;
+            viewer.player.openMenu(helper.getBlockEntity(from, BarrelBlockEntity.class));
+            helper.assertTrue(helper.getBlockState(from).getValue(BlockStateProperties.OPEN), "Not open");
+            carryOut(viewer, kind);
+            helper.assertFalse(helper.getBlockState(to).getValue(BlockStateProperties.OPEN), "Open after " + kind);
+        }
+        leave(viewer);
     }
 
     // --- What to know before
