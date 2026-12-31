@@ -48,7 +48,7 @@ import net.minecraft.world.phys.Vec3;
  * @param changedSince
  *            to go back: where somebody built since
  * @param left
- *            to go back: where somebody put something in the rooms since, which stays behind
+ *            to go back: where somebody put something in the rooms since, or climbed in a boat, which stays behind
  * @param bound
  *            blocks which cannot be moved, for the mod they come from
  * @param creatures

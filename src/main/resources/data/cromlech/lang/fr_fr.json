@@ -93,7 +93,7 @@
   "cromlech.report.lost": "%s contenant(s), cadre(s) ou support(s) avec des objets seraient perdus, le premier en %s",
   "cromlech.report.loose": "%s bloc(s) ou décoration(s) ne tiendraient plus, le premier en %s",
   "cromlech.report.changed_since": "%s bloc(s) ont changé depuis, le premier en %s : ce qui y a été construit partirait",
-  "cromlech.report.left": "%s bloc(s) posés depuis dans les pièces vides, le premier en %s : ils restent où ils sont",
+  "cromlech.report.left": "%s bloc(s), bateau(x) ou wagonnet(s) restent où ils sont, posés ou occupés depuis, le premier en %s",
   "cromlech.work.confirm": "Continuer quand même ?",
   "cromlech.work.yes": "Continuer",
   "cromlech.work.waiting": "Quelqu'un est à l'intérieur : j'attends. Pour arrêter : /cromlech cancel",
