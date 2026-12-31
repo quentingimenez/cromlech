@@ -14,6 +14,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -27,11 +28,15 @@ import org.jetbrains.annotations.Nullable;
  */
 public final class Carrying {
     private static final Map<UUID, Carrying> ALL = new HashMap<>();
+    /** Whose game may still believe in the wands it was shown, and the ping it answers once it does not. */
+    private static final Map<UUID, Integer> CATCHING_UP = new HashMap<>();
     private static final int TICKS_BETWEEN_STEPS = 2;
     private static final int TICKS_BETWEEN_REMINDERS = 40;
     private static final int MILLISECONDS_IN_A_TICK = 50;
     /** The server keeps most of its time for the others, even with the largest building. */
     private static final int REST = 4;
+    /** Pings of other mods hardly have the same numbers. */
+    private static int lastPing = 0x43524F4D;
 
     private final Project before;
     /** The slot in the game of the player. */
@@ -93,6 +98,8 @@ public final class Carrying {
             return;
         player.inventoryMenu.sendAllDataToRemote();
         player.connection.send(new ClientboundSetHeldSlotPacket(player.getInventory().getSelectedSlot()));
+        CATCHING_UP.put(player.getUUID(), ++lastPing);
+        player.connection.send(new ClientboundPingPacket(lastPing));
     }
 
     /** What the player pushes, or how they see it, was changed by something else than the wheel. */
@@ -105,6 +112,7 @@ public final class Carrying {
 
     static void forget(ServerPlayer player) {
         ALL.remove(player.getUUID());
+        CATCHING_UP.remove(player.getUUID());
     }
 
     /** The slot changed in the game of the player. Gives whether it was for the wand. */
@@ -122,12 +130,18 @@ public final class Carrying {
         return true;
     }
 
-    /** In creative mode, the game of the player decides what the slots hold, but it does not have the real ones. */
+    /**
+     * In creative mode, the game of the player decides what the slots hold, but it does not have the real ones, until
+     * it read those it was sent. Gives whether to refuse what it says.
+     */
     public static boolean onCreativeSlot(ServerPlayer player) {
-        if (!isCarrying(player))
-            return false;
-        stop(player);
-        return true;
+        letGo(player);
+        return CATCHING_UP.containsKey(player.getUUID());
+    }
+
+    /** The game of the player read everything which was sent before this ping. */
+    public static void onPong(ServerPlayer player, int ping) {
+        CATCHING_UP.remove(player.getUUID(), ping);
     }
 
     public static void tick(ServerPlayer player) {
