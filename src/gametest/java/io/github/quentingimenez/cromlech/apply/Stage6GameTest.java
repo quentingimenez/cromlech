@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.world.Content;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -14,6 +15,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Leashable;
+import net.minecraft.world.entity.animal.pig.Pig;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Item;
@@ -209,6 +211,27 @@ public class Stage6GameTest {
         helper.assertTrue(onTheGround(helper, Items.LEAD) == 0, "A lead fell");
         Entity there = level.getEntity(order.decorations().getFirst().id());
         helper.assertTrue(((Leashable) there).mayBeLeashed() != isCopy, "Leashed: " + !isCopy + " is wrong");
+        leave(viewer);
+    }
+
+    /** Somebody climbed in since: taken away under them, it would come back with another one like them. */
+    @GameTest(environment = APART)
+    public void whoeverClimbedInIsNotDoubled(GameTestHelper helper) {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        Entity boat = helper.spawn(EntityTypes.OAK_BOAT, new BlockPos(2, 2, 2));
+        Viewer viewer = choose(helper, Edit.move(BY, false));
+        carryOut(viewer, Order.Kind.APPLY);
+        Pig pig = helper.spawn(EntityTypes.PIG, new BlockPos(6, 2, 2));
+        helper.assertTrue(pig.startRiding(level.getEntity(boat.getUUID()), true, true), "Not in the boat");
+        Report told = carryOut(viewer, Order.Kind.UNDO).report();
+        helper.assertTrue(told.left().equals(List.of(Content.cell(helper.absolutePos(new BlockPos(6, 2, 2))))),
+                "Left: " + told.left());
+        Entity now = level.getEntity(boat.getUUID());
+        helper.assertTrue(now != null && level.getEntity(pig.getUUID()) == pig, "Gone");
+        helper.assertTrue(now.getPassengers().equals(List.of(pig)) && pig.getVehicle() == now,
+                "In the boat: " + now.getPassengers() + ", the pig is in " + pig.getVehicle());
+        helper.assertTrue(now.blockPosition().equals(helper.absolutePos(new BlockPos(6, 2, 2))), "The boat moved");
         leave(viewer);
     }
 }

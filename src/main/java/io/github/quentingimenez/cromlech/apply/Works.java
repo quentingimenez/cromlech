@@ -38,6 +38,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.UUIDUtil;
@@ -226,7 +227,14 @@ public final class Works {
         // As they are now, and not as they were: the file is what a crash leaves
         List<Decoration> decorations = new ArrayList<>();
         List<UUID> gone = new ArrayList<>();
+        List<Cell> ridden = new ArrayList<>();
         for (Decoration decoration : saved.decorations()) {
+            Entity entity = level.getEntity(decoration.id());
+            // Not taken away under whoever climbed in since: it stays, as it does when a building moves
+            if (entity != null && (entity.isVehicle() || entity.isPassenger())) {
+                ridden.add(Content.cell(entity.blockPosition()));
+                continue;
+            }
             Decoration there = decoration.undone().now(level);
             if (there == null)
                 gone.add(decoration.id());
@@ -243,7 +251,8 @@ public final class Works {
         Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
         Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()),
                 pendingBack(palette, back, old.before()), gone);
-        List<Cell> left = extras.rooms().stream().filter(cell -> !isOpen(palette, cell)).toList();
+        List<Cell> left = Stream.concat(extras.rooms().stream().filter(cell -> !isOpen(palette, cell)), ridden.stream())
+                .toList();
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
                 level, back, decorations, saved.space(), extras,
                 Report.of(level, back, decorations, moved, saved.space(), changedSince, left));

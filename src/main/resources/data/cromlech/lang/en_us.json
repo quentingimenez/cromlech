@@ -93,7 +93,7 @@
   "cromlech.report.lost": "%s container(s), frame(s) or stand(s) with items would be lost, the first one at %s",
   "cromlech.report.loose": "%s block(s) or decoration(s) would not hold any more, the first one at %s",
   "cromlech.report.changed_since": "%s block(s) changed since, the first one at %s: what was built there would go away",
-  "cromlech.report.left": "%s block(s) put in the empty rooms since, the first one at %s: they stay where they are",
+  "cromlech.report.left": "%s block(s), boat(s) or cart(s) stay where they are, put there or boarded since, the first one at %s",
   "cromlech.work.confirm": "Go on anyway?",
   "cromlech.work.yes": "Go on",
   "cromlech.work.waiting": "Somebody is inside: waiting. To stop: /cromlech cancel",
