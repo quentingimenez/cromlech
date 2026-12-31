@@ -3,10 +3,15 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
+import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.apply.Order;
+import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
+import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -15,12 +20,16 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
+import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
+import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 
 public class WorldGameTest {
     private static final BlockPos ONE = new BlockPos(1, 1, 1);
@@ -107,6 +116,63 @@ public class WorldGameTest {
         Content copy = new WorldPalette(helper.getLevel())
                 .emptied(Content.read(helper.getLevel(), helper.absolutePos(ONE)));
         helper.assertTrue(String.valueOf(copy.data()).contains("Treasure"), "Name lost: " + copy.data());
+        helper.succeed();
+    }
+
+    /** A lectern which shows a book it does not have would never take another one. */
+    @GameTest
+    public void copiesDoNotShowWhatTheyDoNotHave(GameTestHelper helper) {
+        WorldPalette palette = new WorldPalette(helper.getLevel());
+        helper.setBlock(ONE, Blocks.LECTERN.defaultBlockState().setValue(BlockStateProperties.HAS_BOOK, true));
+        helper.getBlockEntity(ONE, LecternBlockEntity.class).setBook(new ItemStack(Items.WRITTEN_BOOK));
+        Content lectern = Content.read(helper.getLevel(), helper.absolutePos(ONE));
+        helper.assertFalse(palette.emptied(lectern).state().getValue(BlockStateProperties.HAS_BOOK), "It shows a book");
+        helper.assertTrue(palette.holdsItems(lectern), "The book is not seen");
+        helper.succeed();
+    }
+
+    /** What is lost with a block, and what is not. */
+    @GameTest
+    public void onlyItemsAreWorthAWarning(GameTestHelper helper) {
+        WorldPalette palette = new WorldPalette(helper.getLevel());
+        for (Block block : List.of(Blocks.CHEST, Blocks.BEEHIVE, Blocks.FURNACE, Blocks.OAK_SIGN, Blocks.LECTERN,
+                Blocks.JUKEBOX, Blocks.STONE, Blocks.CHISELED_BOOKSHELF)) {
+            helper.setBlock(ONE, block);
+            Content content = Content.read(helper.getLevel(), helper.absolutePos(ONE));
+            helper.assertFalse(palette.holdsItems(content), content + " holds nothing");
+        }
+        helper.setBlock(ONE, Blocks.CHEST);
+        helper.getBlockEntity(ONE, ChestBlockEntity.class).setLootTable(BuiltInLootTables.SIMPLE_DUNGEON);
+        Content chest = Content.read(helper.getLevel(), helper.absolutePos(ONE));
+        helper.assertTrue(palette.holdsItems(chest), "A chest nobody opened yet is not empty");
+        helper.assertFalse(String.valueOf(palette.emptied(chest).data()).contains("dungeon"), "Twice the treasure");
+        helper.succeed();
+    }
+
+    /** The largest selection, moved: the server must not stop for long. */
+    @GameTest
+    public void theLargestChangeIsMeasured(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        BlockPos from = helper.absolutePos(BlockPos.ZERO).above(60);
+        for (int x = -2; x <= 5; x++)
+            for (int z = -2; z <= 5; z++)
+                helper.getLevel().getChunk((from.getX() >> 4) + x, (from.getZ() >> 4) + z);
+        for (BlockPos pos : BlockPos.betweenClosed(from, from.offset(45, 45, 45)))
+            helper.getLevel().setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        viewer.can(() -> viewer.workshop().create(viewer.actor(), null, viewer.level().dimension()));
+        viewer.edit(Edit.addPoint(from, viewer.level().dimension()));
+        viewer.edit(Edit.addPoint(from.offset(45, 45, 45), viewer.level().dimension()));
+        viewer.edit(Edit.move(new BlockPos(0, 46, 0), false));
+        long start = System.nanoTime();
+        Works.Answer done = viewer.can(() -> viewer.workshop().works().request(viewer.player, Order.Kind.APPLY, null));
+        long applied = System.nanoTime();
+        viewer.can(() -> viewer.workshop().works().request(viewer.player, Order.Kind.UNDO, null));
+        Cromlech.LOGGER.info("Largest change, {} blocks: {} ms to apply, {} ms to undo",
+                done.order().changes().changes().size(), (applied - start) / 1_000_000,
+                (System.nanoTime() - applied) / 1_000_000);
+        for (BlockPos pos : BlockPos.betweenClosed(from, from.offset(45, 45, 45)))
+            helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        Viewer.leave(viewer);
         helper.succeed();
     }
 }

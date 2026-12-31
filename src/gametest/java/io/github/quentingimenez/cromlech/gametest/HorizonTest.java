@@ -34,6 +34,7 @@ public class HorizonTest implements ModInitializer {
             Scenario.PREVIEW.play(() -> {
                 PreviewScenario scenario = new PreviewScenario(owner, guest);
                 scenario.play();
+                scenario.applyAndUndo();
                 scenario.prepareToLeave();
                 owner.reconnect();
                 waitForPlayer(owner);
