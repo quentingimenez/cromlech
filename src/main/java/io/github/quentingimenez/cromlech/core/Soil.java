@@ -26,6 +26,9 @@ public interface Soil<B> {
     /** Whether ground can lie on it: not on the leaves of a tree. */
     boolean holds(B block);
 
+    /** Whether it is a floor or a roof for what is under it, even a thin one: the leaves of a tree are not. */
+    boolean covers(B block);
+
     /** The block on its own: without the snow on it, and without what is hidden in it. */
     B bare(B block);
 }

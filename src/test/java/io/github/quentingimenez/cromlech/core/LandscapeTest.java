@@ -28,6 +28,7 @@ class LandscapeTest {
     private static final Piece PATH = Piece.of("path");
     private static final Piece FLOWER = Piece.of("flower");
     private static final Piece PLANKS = Piece.of("planks");
+    private static final Piece SLAB = Piece.of("slab");
     private static final Piece LEAVES = Piece.of("leaves");
     private static final Piece WATER = Piece.of("water");
     private static final Piece KELP = Piece.of("kelp");
@@ -60,6 +61,11 @@ class LandscapeTest {
 
         @Override
         public boolean holds(Piece piece) {
+            return this.covers(piece) && !piece.equals(SLAB);
+        }
+
+        @Override
+        public boolean covers(Piece piece) {
             return !this.givesWay(piece) && !piece.equals(LEAVES);
         }
 
@@ -203,16 +209,18 @@ class LandscapeTest {
     /** Bricks which lie over a small cave next to it: the land is at their level, not down there. */
     @Test
     void aCaveUnderAFloorIsNotTheLand() {
-        for (int depth : new int[]{2, 3, 4}) {
-            ground.pieces.clear();
-            this.land((x, z) -> 0);
-            for (int z = 1; z <= 3; z++)
-                ground.set(new Cell(5, 0, z), PLANKS);
-            for (int y = 1; y < depth; y++)
-                ground.set(new Cell(5, -y, 2), Piece.AIR);
-            go(this.house(0, 3), by(FAR, 0, 0), false);
-            this.assertFlat(0, "Next to a cave of " + (depth - 1));
-        }
+        // Slabs, stairs and logs too: one walks on them, but ground would not lie there
+        for (Piece floor : new Piece[]{PLANKS, SLAB})
+            for (int depth : new int[]{2, 3, 4}) {
+                ground.pieces.clear();
+                this.land((x, z) -> 0);
+                for (int z = 1; z <= 3; z++)
+                    ground.set(new Cell(5, 0, z), floor);
+                for (int y = 1; y < depth; y++)
+                    ground.set(new Cell(5, -y, 2), Piece.AIR);
+                go(this.house(0, 3), by(FAR, 0, 0), false);
+                this.assertFlat(0, "Next to a cave of " + (depth - 1) + " under " + floor.name());
+            }
     }
 
     /** What is built higher hides nothing: the land goes on under a roof, also down a slope. */

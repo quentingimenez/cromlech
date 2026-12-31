@@ -263,6 +263,12 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
     }
 
     @Override
+    public boolean covers(Content block) {
+        return !this.givesWay(block) && !block.state().is(BlockTags.LEAVES)
+                && !block.state().getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+    }
+
+    @Override
     public Content bare(Content block) {
         return new Content(block.state().trySetValue(BlockStateProperties.SNOWY, false), null);
     }
