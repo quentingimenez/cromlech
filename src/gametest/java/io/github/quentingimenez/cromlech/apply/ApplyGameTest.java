@@ -21,6 +21,8 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
 import java.util.function.BiConsumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -28,6 +30,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
@@ -335,7 +338,7 @@ public class ApplyGameTest {
         });
         helper.runAfterDelay(10, () -> {
             assertMoved(helper, true, 3);
-            helper.assertTrue(viewer.told().contains("cromlech.work.done_now"), "Not told");
+            helper.assertTrue(viewer.told().contains("cromlech.work.applied"), "Not told");
             Viewer.leave(viewer, visitor, other);
             helper.succeed();
         });
@@ -479,6 +482,137 @@ public class ApplyGameTest {
         helper.assertTrue(viewer.player.containerMenu != viewer.player.inventoryMenu, "The chest is not open");
         request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
         helper.assertTrue(viewer.player.containerMenu == viewer.player.inventoryMenu, "The chest is still open");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    // --- Windows
+
+    @GameTest
+    public void aReportCanBeApplied(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        helper.assertTrue(viewer.types("cromlech report").isEmpty(), "Told: " + viewer.told());
+        assertMoved(helper, false, 3);
+        viewer.clicks("cromlech.work.apply");
+        assertMoved(helper, true, 3);
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.work.applied")) && viewer.chat().isEmpty(),
+                "Told: " + viewer.told() + ", in the chat " + viewer.chat());
+        // A second click does nothing more
+        viewer.clicks("cromlech.work.apply");
+        helper.assertTrue(viewer.chat().equals(List.of("cromlech.refusal.nothing_to_confirm")),
+                "In the chat: " + viewer.chat());
+        assertMoved(helper, true, 3);
+
+        viewer.types("cromlech history");
+        viewer.clicks("cromlech.history.undo");
+        assertMoved(helper, false, 3);
+        viewer.clicks("cromlech.history.undo");
+        assertMoved(helper, false, 3);
+        viewer.types("cromlech history");
+        viewer.clicks("cromlech.history.redo");
+        assertMoved(helper, true, 3);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aQuestionIsAskedInAWindow(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        fill(helper, CHEST.east(BY), Blocks.BARREL, 9);
+        for (String command : List.of("cromlech apply", "cromlech report")) {
+            helper.assertTrue(viewer.types(command).isEmpty(), "Told: " + viewer.told());
+            helper.assertTrue(viewer.reads().contains("cromlech.report.lost"), "Not warned: " + viewer.reads());
+            viewer.clicks("gui.cancel");
+            viewer.cannot("nothing_to_confirm", () -> works(viewer).confirm(viewer.player));
+        }
+        viewer.types("cromlech apply");
+        viewer.deop();
+        viewer.clicks("cromlech.work.yes");
+        assertBarrel(helper);
+        viewer.op();
+        viewer.clicks("cromlech.work.yes");
+        assertMoved(helper, true, 3);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The window shows the place as it is: what was seen in the world may be older. */
+    @GameTest
+    public void aReportDoesNotReplaceThePreview(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.can(() -> {
+            viewer.workshop().look(viewer.player, PreviewMode.AFTER);
+            return null;
+        });
+        helper.setBlock(WALL.above(), Blocks.GOLD_BLOCK);
+        viewer.types("cromlech report");
+        viewer.clicks("cromlech.work.apply");
+        helper.assertTrue(viewer.told().contains("cromlech.refusal.changed_since_shown"), "Told: " + viewer.told());
+        helper.assertBlockPresent(Blocks.GOLD_BLOCK, WALL.above());
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void whoCannotApplyOnlyReads(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        helper.setBlock(STAND, Blocks.LODESTONE);
+        viewer.types("cromlech report");
+        helper.assertTrue(viewer.reads().contains("cromlech.refusal.bound_to_place"), "Read: " + viewer.reads());
+        viewer.cannot("bound_to_place", () -> works(viewer).confirm(viewer.player));
+        assertMoved(helper, false, 3);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Told again and again, never in the chat. A window which closes does not stop what waits. */
+    @GameTest(maxTicks = 200)
+    public void waitingIsToldAsLongAsItLasts(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Viewer visitor = Viewer.visitor(helper, GameType.SURVIVAL);
+        visitor.standAt(Vec3.atBottomCenterOf(helper.absolutePos(CHEST.above())));
+        viewer.types("cromlech apply");
+        viewer.types("cromlech report");
+        viewer.clicks("gui.cancel");
+        visitor.forgetPackets();
+        viewer.forgetPackets();
+        helper.runAfterDelay(90, () -> {
+            helper.assertTrue(viewer.told().equals(List.of("cromlech.work.waiting", "cromlech.work.waiting")),
+                    "Told: " + viewer.told());
+            helper.assertTrue(visitor.told().equals(List.of("cromlech.work.step_out", "cromlech.work.step_out")),
+                    "The visitor is told: " + visitor.told());
+            helper.assertTrue(viewer.chat().isEmpty() && visitor.chat().isEmpty(), "In the chat");
+            assertMoved(helper, false, 3);
+            helper.assertTrue(viewer.types("cromlech cancel").equals(List.of("cromlech.work.cancelled")),
+                    "Not stopped");
+            Viewer.leave(viewer, visitor);
+            helper.succeed();
+        });
+    }
+
+    /** Whatever a changed game sends. */
+    @GameTest
+    public void anyAnswerIsRead(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        fill(helper, CHEST.east(BY), Blocks.BARREL, 9);
+        viewer.types("cromlech apply");
+        Random random = new Random(5);
+        String[] words = {"what", "number", "UNDO", "REDO", "confirm", "", "\0", "what\uFFFF"};
+        for (int i = 0; i < 2000; i++) {
+            CompoundTag tag = new CompoundTag();
+            for (int j = random.nextInt(4); j > 0; j--) {
+                String key = words[random.nextInt(words.length)];
+                switch (random.nextInt(4)) {
+                    case 0 -> tag.putInt(key, random.nextInt());
+                    case 1 -> tag.putString(key, words[random.nextInt(words.length)]);
+                    case 2 -> tag.put(key, new CompoundTag());
+                    default -> tag.putDouble(key, Double.NaN);
+                }
+            }
+            viewer.answers(random.nextInt(9) == 0 ? Optional.empty() : Optional.of(tag));
+        }
+        viewer.answers(Optional.of(StringTag.valueOf("CONFIRM")));
+        assertBarrel(helper);
         Viewer.leave(viewer);
         helper.succeed();
     }

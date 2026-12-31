@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.gametest;
 
 import com.mojang.authlib.GameProfile;
 import eu.pb4.polymer.virtualentity.api.data.DisplayEntityData;
+import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Refusal;
@@ -22,17 +23,22 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.networking.v1.context.PacketContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.DisconnectionDetails;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
+import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundBundlePacket;
@@ -45,6 +51,11 @@ import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.dialog.ActionButton;
+import net.minecraft.server.dialog.Dialog;
+import net.minecraft.server.dialog.MultiActionDialog;
+import net.minecraft.server.dialog.SimpleDialog;
+import net.minecraft.server.dialog.body.PlainMessage;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.CommonListenerCookie;
@@ -235,15 +246,60 @@ public final class Viewer {
     }
 
     /** The names of the texts told since the packets were forgotten. */
+    /** What the mod told. */
     public List<String> told() {
+        return this.told(any -> true);
+    }
+
+    /** Only what stays in the chat. */
+    public List<String> chat() {
+        return this.told(chat -> !chat.overlay());
+    }
+
+    private List<String> told(Predicate<ClientboundSystemChatPacket> wanted) {
         List<String> keys = new ArrayList<>();
         for (Packet<?> packet : packets)
-            if (packet instanceof ClientboundSystemChatPacket chat)
+            if (packet instanceof ClientboundSystemChatPacket chat && wanted.test(chat))
                 // A refusal is inside an empty text
-                Stream.concat(Stream.of(chat.content()), chat.content().getSiblings().stream())
-                        .map(Component::getContents).filter(TranslatableContents.class::isInstance)
-                        .forEach(text -> keys.add(((TranslatableContents) text).getKey()));
+                Stream.concat(Stream.of(chat.content()), chat.content().getSiblings().stream()).map(Viewer::key)
+                        .filter(key -> key.startsWith("cromlech.")).forEach(keys::add);
         return keys;
+    }
+
+    private static String key(Component text) {
+        return text.getContents() instanceof TranslatableContents contents ? contents.getKey() : "";
+    }
+
+    private Dialog window() {
+        for (Packet<?> packet : packets.reversed())
+            if (packet instanceof ClientboundShowDialogPacket window)
+                return window.dialog().value();
+        throw helper.assertionException("No window is open");
+    }
+
+    /** The title and the lines of the last window. */
+    public List<String> reads() {
+        Dialog window = this.window();
+        List<String> keys = new ArrayList<>(List.of(key(window.common().title())));
+        window.common().body().forEach(line -> keys.add(key(((PlainMessage) line).contents())));
+        return keys;
+    }
+
+    /** Clicks this button of the last window, which can be done again after it was closed. */
+    public void clicks(String label) {
+        List<ActionButton> buttons = switch (this.window()) {
+            case SimpleDialog simple -> simple.mainActions();
+            case MultiActionDialog list -> list.actions();
+            default -> List.of();
+        };
+        ActionButton button = buttons.stream().filter(one -> key(one.button().label()).equals(label)).findFirst()
+                .orElseThrow(() -> helper.assertionException("No button " + label));
+        ClickEvent click = button.action().orElseThrow().createAction(Map.of()).orElseThrow();
+        this.answers(((ClickEvent.Custom) click).payload());
+    }
+
+    public void answers(Optional<Tag> payload) {
+        player.connection.handleCustomClickAction(new ServerboundCustomClickActionPacket(Windows.ACTION, payload));
     }
 
     public Workshop workshop() {

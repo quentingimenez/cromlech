@@ -3,6 +3,8 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.File;
@@ -146,6 +148,27 @@ final class HorizonGameClient implements GameClient, AutoCloseable {
     @Override
     public int countWands() {
         return ask("inventory").get("hotbar").toString().split("cromlech_wand", -1).length - 1;
+    }
+
+    @Override
+    public void press(int index, String label) {
+        // Every window has a small warning too, and the labels are not told
+        List<JsonArray> buttons = new ArrayList<>();
+        for (JsonElement one : ask("ui").getAsJsonArray("widgets")) {
+            JsonObject widget = one.getAsJsonObject();
+            if (widget.get("kind").getAsString().equals("button") && !widget.get("id").getAsString().equals("warning"))
+                buttons.add(widget.getAsJsonArray("bounds"));
+        }
+        if (buttons.size() <= index)
+            throw new AssertionError("No button " + label + " in " + ask("ui"));
+        JsonArray bounds = buttons.get(index);
+        ask("click-at", bounds.get(0).getAsDouble() + bounds.get(2).getAsDouble() / 2,
+                bounds.get(1).getAsDouble() + bounds.get(3).getAsDouble() / 2);
+    }
+
+    @Override
+    public boolean hasWindow() {
+        return ask("screen").get("screen").getAsString().equals("dialog");
     }
 
     @Override

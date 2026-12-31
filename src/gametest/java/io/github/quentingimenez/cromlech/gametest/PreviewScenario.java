@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.gametest;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.apply.Entry;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
@@ -11,6 +12,10 @@ import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Project;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -197,12 +202,22 @@ final class PreviewScenario {
         this.goBack();
     }
 
+    private static String undoLabel(MinecraftServer server) {
+        Entry entry = Workshop.of(server).works().history().all().iterator().next();
+        String when = LocalDateTime.ofInstant(Instant.ofEpochMilli(entry.time()), ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+        return "Undo " + entry.before().name() + ", " + when;
+    }
+
     /** This time for real: everybody sees it, then it comes back. */
     void applyAndUndo() {
         Map<String, String> before = this.world();
         BlockPos moved = CHEST.north(3);
         owner.type("cromlech after");
-        owner.type("cromlech apply");
+        owner.type("cromlech report");
+        this.pictures("8_report");
+        checkSame("a window", owner.hasWindow(), true);
+        owner.press(0, "Apply");
         this.pictures("8_applied");
         check("applied", owner, moved, "chest");
         check("applied", owner, CHEST, "air");
@@ -211,7 +226,10 @@ final class PreviewScenario {
         String holds = this.world().get(moved.toShortString());
         if (!holds.contains("diamond"))
             failed.add("The chest arrived without its items: " + holds);
-        owner.type("cromlech undo");
+        checkSame("a window after the click", owner.hasWindow(), false);
+        owner.type("cromlech history");
+        this.pictures("8_history");
+        owner.press(0, owner.askServer(PreviewScenario::undoLabel));
         this.pictures("8_undone");
         checkBefore("undone");
         checkSame("the world undone", this.world(), before);

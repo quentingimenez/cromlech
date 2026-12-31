@@ -13,6 +13,7 @@ import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.tool.Wand;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -24,6 +25,16 @@ public class CommandGameTest {
     private static void types(Viewer viewer, String command, String answer) {
         List<String> told = viewer.types("cromlech " + command);
         viewer.helper.assertTrue(told.equals(List.of("cromlech." + answer)), command + " answers " + told);
+        // A result is only worth reading at once: a refusal explains what to do
+        viewer.helper.assertTrue(viewer.chat().isEmpty() != answer.startsWith("refusal."),
+                command + " leaves in the chat " + viewer.chat());
+    }
+
+    private static void opens(Viewer viewer, String command, String... lines) {
+        List<String> told = viewer.types("cromlech " + command);
+        viewer.helper.assertTrue(told.isEmpty(), command + " tells " + told);
+        List<String> wanted = Stream.of(lines).map(line -> "cromlech." + line).toList();
+        viewer.helper.assertTrue(viewer.reads().equals(wanted), command + " shows " + viewer.reads());
     }
 
     private static Project project(Viewer viewer) {
@@ -93,8 +104,8 @@ public class CommandGameTest {
 
         types(viewer, "report", "refusal.nothing_to_change");
         types(viewer, "move up 2", "motion.moved");
-        List<String> told = viewer.types("cromlech report");
-        helper.assertTrue(told.equals(List.of("cromlech.report.blocks", "cromlech.report.end")), "Report: " + told);
+        opens(viewer, "report", "report.title", "report.blocks");
+        viewer.clicks("gui.cancel");
         types(viewer, "confirm", "refusal.nothing_to_confirm");
         types(viewer, "cancel", "refusal.nothing_to_cancel");
         types(viewer, "history", "refusal.nothing_to_undo");
@@ -103,9 +114,8 @@ public class CommandGameTest {
         types(viewer, "undo", "work.undone");
         helper.assertBlockPresent(Blocks.STONE, stone);
         types(viewer, "redo", "work.redone");
-        told = viewer.types("cromlech history");
-        helper.assertTrue(told.equals(List.of("cromlech.history.applied", "cromlech.history.count")),
-                "History: " + told);
+        opens(viewer, "history", "history.title");
+        opens(viewer, "list", "project.count", "project.line");
         types(viewer, "undo", "work.undone");
         types(viewer, "point clear", "point.cleared");
         types(viewer, "delete " + name, "project.deleted");

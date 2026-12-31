@@ -8,6 +8,7 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.core.Spot;
+import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
 import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
 import io.github.quentingimenez.cromlech.operation.Actor;
@@ -30,6 +31,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -62,6 +64,8 @@ public final class Works {
     }
 
     private static final int TICKS_PER_SECOND = 20;
+    /** The game shows such a message for three seconds. */
+    private static final int TICKS_BETWEEN_REMINDERS = 40;
     private static final int RADIUS_WITH_ENTITIES = 2;
 
     private final Workshop workshop;
@@ -171,9 +175,12 @@ public final class Works {
         };
     }
 
-    /** What applying would do, without doing it. */
+    /** What applying would do, without doing it. The player only has to confirm. */
     public Order look(ServerPlayer player) throws Refusal {
-        return this.prepareApply(player);
+        Order order = this.prepareApply(player);
+        if (Actor.of(player).canApply())
+            asked.put(player.getUUID(), order);
+        return order;
     }
 
     public Answer request(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
@@ -198,8 +205,15 @@ public final class Works {
         if (!now.isLike(told) || !now.before().equals(told.before()))
             return this.request(player, told.kind(), told.kind() == Order.Kind.APPLY ? null : told.number());
         now.check();
+        if (now.kind() == Order.Kind.APPLY)
+            workshop.checkShown(player, now.changes());
         asked.remove(player.getUUID());
         return this.start(player, now);
+    }
+
+    /** The answer to a question is no. What already waits still does. */
+    public void decline(ServerPlayer player) {
+        asked.remove(player.getUUID());
     }
 
     /** Whether there was something to cancel. */
@@ -216,11 +230,19 @@ public final class Works {
         List<ServerPlayer> inside = inside(order);
         if (!inside.isEmpty()) {
             waiting.put(player.getUUID(), order);
-            inside.forEach(one -> one.sendSystemMessage(Component.translatable("cromlech.work.step_out")));
+            tellWaiting(player, inside);
             return new Answer(Outcome.WAITING, order);
         }
         this.carryOut(player, order);
         return new Answer(Outcome.DONE, order);
+    }
+
+    /** It goes away by itself: told again as long as it waits. */
+    private static void tellWaiting(ServerPlayer player, List<ServerPlayer> inside) {
+        if (!inside.contains(player))
+            player.sendOverlayMessage(Component.translatable("cromlech.work.waiting"));
+        inside.forEach(one -> one
+                .sendOverlayMessage(Component.translatable("cromlech.work.step_out").withStyle(ChatFormatting.GOLD)));
     }
 
     private static List<ServerPlayer> inside(Order order) {
@@ -331,8 +353,12 @@ public final class Works {
             waiting.remove(id);
             return;
         }
-        if (!inside(order).isEmpty())
+        List<ServerPlayer> inside = inside(order);
+        if (!inside.isEmpty()) {
+            if (server.getTickCount() % TICKS_BETWEEN_REMINDERS == 0)
+                tellWaiting(player, inside);
             return;
+        }
         waiting.remove(id);
         try {
             Order now = this.prepare(player, order.kind(),
@@ -341,9 +367,9 @@ public final class Works {
                 throw new Refusal("changed_while_waiting");
             now.check();
             this.carryOut(player, now);
-            player.sendSystemMessage(Component.translatable("cromlech.work.done_now", now.before().name()));
+            player.sendOverlayMessage(Windows.done(now));
         } catch (Refusal refusal) {
-            player.sendSystemMessage(refusal.getReason());
+            player.sendSystemMessage(refusal.getReason().copy().withStyle(ChatFormatting.RED));
         }
     }
 
