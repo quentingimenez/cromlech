@@ -5,10 +5,12 @@
   "compatibilityLevel": "JAVA_25",
   "mixins": [
     "BlockStateMixin",
+    "BucketItemMixin",
     "CommandSourceStackAccessor",
     "EntityStorageAccessor",
     "LevelMixin",
     "PersistentEntitySectionManagerAccessor",
+    "PlayerMixin",
     "SavedDataStorageMixin",
     "ServerCommonPacketListenerImplMixin",
     "ServerExplosionMixin",

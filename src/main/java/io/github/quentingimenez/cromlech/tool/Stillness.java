@@ -34,6 +34,11 @@ public final class Stillness {
         });
     }
 
+    /** Whether a player may not touch this block now, which they are told. */
+    public static boolean protects(Player touching, BlockPos pos) {
+        return protect(touching, pos) == InteractionResult.FAIL;
+    }
+
     private static InteractionResult protect(Player touching, BlockPos pos) {
         if (!(touching instanceof ServerPlayer player) || !Frozen.refuses(player.level(), pos))
             return InteractionResult.PASS;
