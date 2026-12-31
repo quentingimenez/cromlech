@@ -135,7 +135,7 @@ public class ProjectGameTest {
         viewer.cannot("too_few_points", () -> viewer.workshop().plan(project.withPoints(List.of())));
         viewer.cannot("other_dimension", () -> Edit.addPoint(BlockPos.ZERO, Level.NETHER).apply(project));
         viewer.cannot("no_such_point", () -> Edit.removePoint(2).apply(project));
-        viewer.cannot("no_such_point", () -> Edit.removeLastPoint().apply(project.withPoints(List.of())));
+        viewer.cannot("no_point_left", () -> Edit.removeLastPoint().apply(project.withPoints(List.of())));
         viewer.cannot("bad_name", () -> viewer.workshop().create(viewer.actor(), "../../x", Level.OVERWORLD));
         viewer.cannot("name_taken", () -> viewer.workshop().create(viewer.actor(), project.name(), Level.OVERWORLD));
         Viewer.leave(viewer);

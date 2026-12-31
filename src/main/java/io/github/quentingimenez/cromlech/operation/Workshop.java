@@ -164,8 +164,9 @@ public final class Workshop {
             session.shown = null;
             if (player != pushing)
                 Carrying.letGo(player);
-            if (session.heldPoint >= changed.points().size())
-                session.heldPoint = Session.NOTHING_HELD;
+            // The numbers change when one is added or removed
+            if (session.heldPoint != Session.NOTHING_HELD && changed.points().size() != project.points().size())
+                session.heldPoint = changed.points().indexOf(project.points().get(session.heldPoint));
             this.redraw(player.getUUID(), known);
         }
         return changed;
@@ -361,6 +362,7 @@ public final class Workshop {
                 || !project.dimension().equals(player.level().dimension())) {
             // Otherwise the clicks of the wand would still be for a building which is not seen
             session.mode = PreviewMode.BEFORE;
+            session.heldPoint = Session.NOTHING_HELD;
             Previews.clear(player);
             return;
         }
