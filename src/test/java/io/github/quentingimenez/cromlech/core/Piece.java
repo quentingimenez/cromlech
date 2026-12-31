@@ -59,6 +59,16 @@ record Piece(String name, int facing, String items) {
         }
 
         @Override
+        public boolean pushes(Piece piece) {
+            return piece.name.equals("piston");
+        }
+
+        @Override
+        public Piece pushed(Piece piece) {
+            return this.pushes(piece) && !piece.items.isEmpty() ? of(piece.items) : piece;
+        }
+
+        @Override
         public Piece withDataOf(Piece piece, Piece data) {
             return new Piece(piece.name, piece.facing, data.items);
         }

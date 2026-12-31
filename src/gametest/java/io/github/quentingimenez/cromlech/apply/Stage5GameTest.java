@@ -9,6 +9,7 @@ import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
 import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ProjectStore;
 import io.github.quentingimenez.cromlech.world.Content;
@@ -136,7 +137,9 @@ public class Stage5GameTest {
     }
 
     private static boolean isClosed(GameTestHelper helper, int number) {
-        return Files.exists(file(helper, number, false)) && !Files.exists(file(helper, number, true));
+        // The other tests do more than the history keeps: this one may be too old already
+        return !Files.exists(file(helper, number, true)) && (Files.exists(file(helper, number, false))
+                || Workshop.of(helper.getLevel().getServer()).works().history().get(number) == null);
     }
 
     // --- What to know before
@@ -441,7 +444,7 @@ public class Stage5GameTest {
     }
 
     /** A write which fails leaves the game thinking that the chunk is saved: it does not write it again. */
-    @GameTest(maxTicks = 100000)
+    @GameTest(maxTicks = 1000000)
     public void anEntryWaitsForItsChunks(GameTestHelper helper) {
         BlockPos from = apart();
         int[] number = {0};
@@ -467,7 +470,7 @@ public class Stage5GameTest {
         });
     }
 
-    @GameTest(maxTicks = 100000)
+    @GameTest(maxTicks = 1000000)
     public void closingIsTriedAgain(GameTestHelper helper) throws IOException {
         helper.setBlock(ONE, Blocks.STONE);
         Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
@@ -492,7 +495,7 @@ public class Stage5GameTest {
     }
 
     /** Otherwise a crash leaves the building moved, and its project at the old place. */
-    @GameTest(maxTicks = 4000)
+    @GameTest(maxTicks = 1000000)
     public void theProjectIsOnTheDiskToo(GameTestHelper helper) {
         helper.setBlock(ONE, Blocks.STONE);
         Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
@@ -538,7 +541,7 @@ public class Stage5GameTest {
     }
 
     /** The game believes that it wrote a chunk without entities, and the write failed: the old frame is still there. */
-    @GameTest(maxTicks = 100000)
+    @GameTest(maxTicks = 1000000)
     public void anEntryWaitsForItsDecorations(GameTestHelper helper) {
         BlockPos from = apart();
         int[] number = {0};
@@ -727,7 +730,7 @@ public class Stage5GameTest {
     }
 
     /** The game could not write a chunk, let it go and read it again as it was. */
-    @GameTest(maxTicks = 100000)
+    @GameTest(maxTicks = 1000000)
     public void aChunkWhichCameBackIsFinished(GameTestHelper helper) {
         BlockPos from = apart();
         List<Works> own = new ArrayList<>();

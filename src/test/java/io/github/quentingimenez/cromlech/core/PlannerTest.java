@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
 import net.jqwik.api.Combinators;
@@ -254,18 +255,67 @@ class PlannerTest {
         ground.set(at(0), CHEST);
         ChangeSet<Piece> changes = plan(Set.of(at(0)), EAST, false);
         ground.set(at(0), new Piece("chest", 2, "1 diamond"));
-        assertTrue(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE));
+        assertTrue(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE, false));
         // Another block there, another one covered, and one more
         ground.set(at(0), STONE);
-        assertFalse(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE));
+        assertFalse(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE, false));
         ground.set(at(0), CHEST);
         ground.set(at(1), STONE);
-        assertFalse(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE));
+        assertFalse(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE, false));
         ground.set(at(1), Piece.AIR);
         ground.set(at(5), STONE);
         ChangeSet<Piece> more = plan(Set.of(at(0), at(5)), EAST, false);
-        assertFalse(changes.isLike(more, Piece.PALETTE));
-        assertFalse(more.isLike(changes, Piece.PALETTE));
+        assertFalse(changes.isLike(more, Piece.PALETTE, false));
+        assertFalse(more.isLike(changes, Piece.PALETTE, false));
+    }
+
+    @Test
+    void aMachineReachesTwelveBlocks() {
+        Cell piston = new Cell(5, 40, -7);
+        ground.set(piston, Piece.of("piston"));
+        Predicate<Cell> isReached = plan(Set.of(piston), Motion.NONE.moved(new Cell(0, 500, 0)), false)
+                .reachOfMachines(Piece.PALETTE);
+        for (Cell side : List.of(new Cell(1, 0, 0), new Cell(0, 1, 0), new Cell(0, 0, 1)))
+            for (int way : List.of(1, -1)) {
+                int far = 12 * way;
+                assertTrue(isReached.test(piston.plus(new Cell(side.x() * far, side.y() * far, side.z() * far))),
+                        "Near " + side);
+                int more = 13 * way;
+                assertFalse(isReached.test(piston.plus(new Cell(side.x() * more, side.y() * more, side.z() * more))),
+                        "Too far " + side);
+            }
+        assertTrue(isReached.test(new Cell(5, 528, -7)) && isReached.test(new Cell(5, 552, -7)), "Where it arrives");
+        assertFalse(isReached.test(new Cell(5, 527, -7)) || isReached.test(new Cell(5, 553, -7)), "Too far there");
+    }
+
+    /** A machine pushes its blocks again and again. What somebody else builds is not like that. */
+    @Test
+    void whatAMachinePushesIsLikeBefore() {
+        Set<Cell> chosen = Set.of(at(0), at(1), at(2), at(40));
+        ground.set(at(0), new Piece("piston", 0, "planks"));
+        ground.set(at(1), STONE);
+        Motion far = Motion.NONE.moved(new Cell(0, 50, 0));
+        ChangeSet<Piece> changes = plan(chosen, far, false);
+        ground.set(at(1), Piece.AIR);
+        ground.set(at(2), STONE);
+        assertTrue(changes.isLike(plan(chosen, far, false), Piece.PALETTE, false));
+        // Too far away for the piston
+        ground.set(at(40), STONE);
+        assertFalse(changes.isLike(plan(chosen, far, false), Piece.PALETTE, false));
+        ground.set(at(40), Piece.AIR);
+        // Where the building arrives
+        ground.set(new Cell(2, 50, 0), PLANKS);
+        assertFalse(changes.isLike(plan(chosen, far, false), Piece.PALETTE, false));
+        ground.set(new Cell(2, 50, 0), Piece.AIR);
+        // To go back, nothing tells where it came from
+        ground.apply(changes);
+        ChangeSet<Piece> back = changes.undone(Piece.PALETTE, ground::get);
+        ground.set(new Cell(1, 50, 0), Piece.AIR);
+        assertTrue(back.isLike(changes.undone(Piece.PALETTE, ground::get), Piece.PALETTE, true));
+        ground.set(new Cell(1, 50, 0), PLANKS);
+        assertTrue(back.isLike(changes.undone(Piece.PALETTE, ground::get), Piece.PALETTE, true), "Pushed before");
+        ground.set(new Cell(1, 50, 0), CHEST);
+        assertFalse(back.isLike(changes.undone(Piece.PALETTE, ground::get), Piece.PALETTE, true));
     }
 
     @Property

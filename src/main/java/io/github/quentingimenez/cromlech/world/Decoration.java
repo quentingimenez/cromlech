@@ -51,14 +51,20 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
                     .apply(instance, Decoration::new));
     private static final TagKey<EntityType<?>> MOVES_ALONG = TagKey.create(Registries.ENTITY_TYPE,
             Cromlech.id("moves_along"));
+    /** Items on the ground, for instance: a copy would double them. */
+    private static final TagKey<EntityType<?>> NEVER_COPIED = TagKey.create(Registries.ENTITY_TYPE,
+            Cromlech.id("never_copied"));
     /** Where an entity is and where it looks. The two last ones are of item frames and of paintings. */
-    private static final List<String> PLACE = List.of(Entity.TAG_POS, "Rotation", "block_pos", "Facing", "facing");
+    private static final List<String> PLACE = List.of(Entity.TAG_POS, Entity.TAG_MOTION, "Rotation", "block_pos",
+            "Facing", "facing");
 
     /** An armor stand may have been pushed a little. */
     private static final double SAME_PLACE = 0.5;
 
-    /** What a frame shows, and what an armor stand wears. */
-    private static final List<String> ITEMS = List.of("Item", "equipment");
+    /** What a frame shows, what an armor stand wears and what a cart holds. */
+    private static final List<String> ITEMS = List.of("Item", "equipment", "Items");
+    /** What a copy does not have either: what a chest or a falling one will hold, and the coal of a furnace. */
+    private static final List<String> MORE_TO_LOSE = List.of("LootTable", "LootTableSeed", "TileEntityData", "Fuel");
 
     /** Those of the chosen blocks: on one of them, or in the rooms. */
     public static List<Entity> find(ServerLevel level, Set<Cell> chosen) {
@@ -97,10 +103,12 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
      * already, from the same copy done before, are not put once more.
      */
     public static List<Decoration> copied(ServerLevel level, List<Entity> entities, Cell pivot, Motion motion) {
-        return moved(level, entities, pivot, motion).stream().filter(one -> !one.isThereAlready(level)).map(one -> {
+        List<Entity> wanted = entities.stream().filter(entity -> !entity.is(NEVER_COPIED)).toList();
+        return moved(level, wanted, pivot, motion).stream().filter(one -> !one.isThereAlready(level)).map(one -> {
             UUID id = UUID.randomUUID();
             CompoundTag data = one.data.copy();
             ITEMS.forEach(data::remove);
+            MORE_TO_LOSE.forEach(data::remove);
             data.store(Entity.TAG_UUID, UUIDUtil.CODEC, id);
             return new Decoration(id, data, new CompoundTag(), one.after);
         }).toList();
@@ -131,14 +139,19 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     public Optional<Cell> lost(ServerLevel level) {
         Entity entity = after.isEmpty() ? level.getEntity(id) : null;
         CompoundTag now = entity == null ? null : save(entity);
-        return now == null || ITEMS.stream().noneMatch(now::contains)
-                ? Optional.empty()
-                : Optional.of(Content.cell(entity.blockPosition()));
+        return now == null || ITEMS.stream()
+                .allMatch(key -> now.getListOrEmpty(key).isEmpty() && now.getCompoundOrEmpty(key).isEmpty())
+                        ? Optional.empty()
+                        : Optional.of(Content.cell(entity.blockPosition()));
     }
 
     private static void move(Entity entity, Cell pivot, Motion motion) {
         Vec3 middle = entity instanceof HangingEntity ? entity.getBoundingBox().getCenter() : entity.position();
         Spot target = motion.apply(new Spot(middle.x, middle.y, middle.z), pivot);
+        Vec3 way = entity.getDeltaMovement();
+        Spot still = motion.apply(new Spot(0, 0, 0), Cell.ZERO);
+        Spot end = motion.apply(new Spot(way.x, way.y, way.z), Cell.ZERO);
+        entity.setDeltaMovement(end.x() - still.x(), end.y() - still.y(), end.z() - still.z());
         entity.setYRot(entity.mirror(WorldPalette.mirror(motion)));
         entity.setYRot(entity.rotate(WorldPalette.rotation(motion)));
         if (entity instanceof HangingEntity hanging) {
@@ -199,6 +212,11 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
                 place.put(key, value.copy());
         }
         return place;
+    }
+
+    /** The first versions did not write everything. */
+    private static boolean isAt(CompoundTag now, CompoundTag place) {
+        return place.keySet().stream().allMatch(key -> place.get(key).equals(now.get(key)));
     }
 
     public Decoration undone() {
@@ -263,7 +281,7 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         Entity entity = level.getEntity(id);
         if (entity != null) {
             CompoundTag now = save(entity);
-            if (isMarked ? Mark.of(entity) >= step : now != null && place(now).equals(after)) {
+            if (isMarked ? Mark.of(entity) >= step : now != null && isAt(now, after)) {
                 Mark.set(entity, Math.max(step, Mark.of(entity)));
                 return;
             }

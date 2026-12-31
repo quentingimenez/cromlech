@@ -85,7 +85,8 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
         BlockEntity holder = this.createHolder(level, pos);
         if (holder != null) {
             level.setBlockEntity(holder);
-            holder.setChanged();
+            // Not told to the comparators yet: their floor may still be missing
+            level.blockEntityChanged(pos);
             level.sendBlockUpdated(pos, state, state, Block.UPDATE_CLIENTS);
         }
     }

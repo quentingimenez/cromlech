@@ -31,9 +31,11 @@ public record Order(Kind kind, int number, Project before, Project after, Server
 
     /** What a player agreed with is still what would be done. */
     boolean isLike(Order other) {
+        WorldPalette palette = new WorldPalette(level);
         // A new change has no number of its own yet: somebody else may take it first
         return kind == other.kind && (kind == Kind.APPLY || number == other.number) && level == other.level
-                && changes.isLike(other.changes, new WorldPalette(level)) && report.warnsLike(other.report);
+                && changes.isLike(other.changes, palette, kind != Kind.APPLY)
+                && report.warnsLike(other.report, changes.reachOfMachines(palette));
     }
 
     /** Whether it can be done at all. */

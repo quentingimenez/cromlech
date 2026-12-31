@@ -86,7 +86,7 @@
   "cromlech.refusal.no_block_there": "There is no block there",
   "cromlech.refusal.only_before": "Points and blocks are chosen in the view before: press F",
   "cromlech.report.blocks": "Blocks: %s added, %s removed, %s replaced",
-  "cromlech.report.decorations": "%s painting(s), item frame(s) or armor stand(s) go along",
+  "cromlech.report.decorations": "%s decoration(s), cart(s) or item(s) on the ground go along",
   "cromlech.report.beds": "A bed moves: sleep in it again to wake up there",
   "cromlech.report.portals": "A portal changes: check where it leads",
   "cromlech.report.creatures": "%s creature(s) inside or in the way: they stay where they are",

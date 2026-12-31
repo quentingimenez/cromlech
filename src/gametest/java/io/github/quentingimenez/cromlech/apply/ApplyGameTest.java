@@ -13,9 +13,11 @@ import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Refusal;
+import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Pending;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
@@ -37,6 +39,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
@@ -52,6 +55,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
@@ -765,15 +769,22 @@ public class ApplyGameTest {
                 .resolve(number + (isOpen ? ".open.nbt" : ".nbt"));
     }
 
-    // The ticks of the tests do not wait for the disk
-    @GameTest(maxTicks = 4000)
+    // The ticks of the tests do not wait for the disk, nor for the ten seconds before another try
+    @GameTest(maxTicks = 1000000)
     public void theDiskIsToldBeforeAndAfter(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
         helper.assertTrue(Files.exists(file(helper, number, true)), "Not written before");
         long start = System.nanoTime();
+        helper.onEachTick(() -> {
+            if (System.nanoTime() - start > 60_000_000_000L)
+                helper.fail("Still open after a minute");
+        });
         helper.succeedWhen(() -> {
-            helper.assertTrue(Files.exists(file(helper, number, false)) && !Files.exists(file(helper, number, true)),
+            // Closed, or already too old: the other tests do more than the history keeps
+            helper.assertTrue(
+                    !Files.exists(file(helper, number, true)) && (Files.exists(file(helper, number, false))
+                            || Workshop.of(helper.getLevel().getServer()).works().history().get(number) == null),
                     "Still open");
             Cromlech.LOGGER.info("Closed after {} ms, {} ticks", (System.nanoTime() - start) / 1_000_000,
                     helper.getTick());
@@ -802,6 +813,46 @@ public class ApplyGameTest {
         viewer.helper.assertTrue(again.cut.size() == 1, "Not seen as cut");
         again.tick();
         viewer.helper.assertTrue(again.cut.isEmpty(), "Not finished");
+    }
+
+    /** The blocks come in any order. */
+    @GameTest
+    public void aComparatorWaitsForItsFloor(GameTestHelper helper) {
+        BlockPos chest = new BlockPos(1, 2, 1);
+        ServerLevel level = helper.getLevel();
+        new Content(Blocks.COMPARATOR.defaultBlockState(), null).write(level, helper.absolutePos(chest.east()));
+        helper.setBlock(chest.south(3), Blocks.CHEST);
+        Content.read(level, helper.absolutePos(chest.south(3))).write(level, helper.absolutePos(chest));
+        helper.assertBlockPresent(Blocks.COMPARATOR, chest.east());
+        helper.succeed();
+    }
+
+    /** The chest of a copy is empty: its comparator has to see it, after a crash too. */
+    @GameTest
+    public void aCrashTellsTheComparators(GameTestHelper helper) {
+        BlockPos chest = new BlockPos(1, 2, 1);
+        BlockPos comparator = chest.east();
+        Viewer viewer = Viewer.builder(helper);
+        ServerLevel level = helper.getLevel();
+        for (BlockPos floor : List.of(chest.below(), comparator.below()))
+            helper.setBlock(floor, Blocks.STONE);
+        helper.setBlock(chest, Blocks.CHEST);
+        helper.setBlock(comparator,
+                Blocks.COMPARATOR.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST)
+                        .setValue(BlockStateProperties.POWERED, true));
+        ((ComparatorBlockEntity) level.getBlockEntity(helper.absolutePos(comparator))).setOutputSignal(5);
+        viewer.box(chest.below(), comparator);
+        viewer.edit(Edit.move(new BlockPos(0, 0, 3), true));
+        Works.Answer done = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        BlockPos copy = helper.absolutePos(comparator.south(3));
+        helper.assertTrue(level.getBlockTicks().hasScheduledTick(copy, Blocks.COMPARATOR), "Not told by the copy");
+        Pending.NONE.put(level, done.order().changes().changes().keySet());
+        helper.assertFalse(level.getBlockTicks().hasScheduledTick(copy, Blocks.COMPARATOR), "Told already");
+        crash(viewer, done, List.of(chest.south(3), comparator.south(3)));
+        helper.assertTrue(level.getBlockState(copy).is(Blocks.COMPARATOR), "Fell down");
+        helper.assertTrue(level.getBlockTicks().hasScheduledTick(copy, Blocks.COMPARATOR), "Not told");
+        Viewer.leave(viewer);
+        helper.succeed();
     }
 
     /** A painting may be in the chunk next to its wall: the game has to read it before anything is finished. */

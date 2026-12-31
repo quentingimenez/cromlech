@@ -189,7 +189,7 @@ public final class Workshop {
     /** What the player saw is what will be done: otherwise they see it again first. */
     public void checkShown(ServerPlayer player, ChangeSet<Content> changes) throws Refusal {
         ChangeSet<Content> shown = this.session(player.getUUID()).shown;
-        if (shown == null || shown.isLike(changes, new WorldPalette(player.level())))
+        if (shown == null || shown.isLike(changes, new WorldPalette(player.level()), false))
             return;
         this.redraw(player.getUUID());
         this.session(player.getUUID()).shown = changes;

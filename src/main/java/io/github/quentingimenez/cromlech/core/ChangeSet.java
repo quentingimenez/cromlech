@@ -10,6 +10,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
 import org.jetbrains.annotations.Nullable;
 
 /**
@@ -17,6 +19,9 @@ import org.jetbrains.annotations.Nullable;
  * ever changed.
  */
 public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
+    /** A piston pushes twelve blocks at most. */
+    private static final int REACH = 12;
+
     /** From is where the block was, when it moves: it takes along what it holds at the last moment. */
     public record Change<B>(B before, B after, @Nullable Cell from) {
     }
@@ -54,13 +59,57 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
                 .map(Map.Entry::getKey).toList();
     }
 
-    /** The same blocks at the same places. Whether a lamp is on does not matter. */
-    public boolean isLike(ChangeSet<B> other, Palette<B> palette) {
-        return changes.keySet().equals(other.changes.keySet()) && changes.entrySet().stream().allMatch(entry -> {
-            Change<B> change = other.changes.get(entry.getKey());
-            return palette.isSameBlock(entry.getValue().before(), change.before())
-                    && palette.isSameBlock(entry.getValue().after(), change.after());
+    /**
+     * The same blocks at the same places. Whether a lamp is on does not matter, nor what a machine pushes meanwhile: it
+     * is never twice the same.
+     *
+     * @param isBack
+     *            to go back: what the machine pushed is not told from its place then, but from what it is
+     */
+    public boolean isLike(ChangeSet<B> other, Palette<B> palette, boolean isBack) {
+        Set<Cell> different = new HashSet<>(changes.keySet());
+        different.addAll(other.changes.keySet());
+        different.removeIf(cell -> isSame(changes.get(cell), other.changes.get(cell), palette));
+        if (different.isEmpty())
+            return true;
+        Predicate<Cell> isReached = this.reachOfMachines(palette).or(other.reachOfMachines(palette));
+        Set<Cell> moved = new HashSet<>();
+        Stream.of(this, other).flatMap(set -> set.changes.values().stream())
+                .forEach(change -> moved.add(change.from()));
+        return different.stream().allMatch(cell -> {
+            if (!isReached.test(cell))
+                return false;
+            B before = this.before(cell, palette);
+            B now = other.before(cell, palette);
+            if (isBack)
+                return this.knows(before, palette) && this.knows(now, palette);
+            // Where the building arrives, another block was put by somebody
+            return moved.contains(cell) || palette.isSameBlock(before, now);
         });
+    }
+
+    private static <B> boolean isSame(@Nullable Change<B> one, @Nullable Change<B> other, Palette<B> palette) {
+        return one != null && other != null && palette.isSameBlock(one.before(), other.before())
+                && palette.isSameBlock(one.after(), other.after());
+    }
+
+    private B before(Cell cell, Palette<B> palette) {
+        Change<B> change = changes.get(cell);
+        return change == null ? palette.air() : change.before();
+    }
+
+    private boolean knows(B block, Palette<B> palette) {
+        return palette.isAir(block) || palette.pushes(block) || changes.values().stream()
+                .anyMatch(change -> palette.isSameBlock(palette.pushed(change.after()), block));
+    }
+
+    /** Where a machine of this building may push a block, or take one away. */
+    public Predicate<Cell> reachOfMachines(Palette<B> palette) {
+        List<Cell> pushers = changes.entrySet().stream()
+                .filter(entry -> palette.pushes(entry.getValue().before()) || palette.pushes(entry.getValue().after()))
+                .map(Map.Entry::getKey).toList();
+        return cell -> pushers.stream().anyMatch(pusher -> Math.abs(pusher.x() - cell.x()) <= REACH
+                && Math.abs(pusher.y() - cell.y()) <= REACH && Math.abs(pusher.z() - cell.z()) <= REACH);
     }
 
     /**

@@ -9,7 +9,8 @@
     "PersistentEntitySectionManagerAccessor",
     "SavedDataStorageMixin",
     "ServerCommonPacketListenerImplMixin",
-    "ServerGamePacketListenerImplMixin"
+    "ServerGamePacketListenerImplMixin",
+    "ServerLevelAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

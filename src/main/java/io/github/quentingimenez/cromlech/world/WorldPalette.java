@@ -17,6 +17,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.Container;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -25,6 +26,7 @@ import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.WeatheringCopper;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
@@ -46,12 +48,18 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
     private static final String TYPE = "id";
     private static final String BEES = "bees";
     private static final String RECIPES = "RecipesUsed";
+    private static final String PUSHED = "blockState";
+    private static final String PUSHED_TO = "facing";
     private static final List<String> HIDDEN_ITEMS = List.of("LootTable", "LootTableSeed", "item");
     /** A lectern which shows a book it does not have takes no other one. */
     private static final List<BooleanProperty> SHOWN_ITEMS = List.of(BlockStateProperties.HAS_BOOK,
             BlockStateProperties.HAS_RECORD, BlockStateProperties.SLOT_0_OCCUPIED, BlockStateProperties.SLOT_1_OCCUPIED,
             BlockStateProperties.SLOT_2_OCCUPIED, BlockStateProperties.SLOT_3_OCCUPIED,
             BlockStateProperties.SLOT_4_OCCUPIED, BlockStateProperties.SLOT_5_OCCUPIED);
+
+    /** What a crafter or a furnace does with what it holds: it would never stop if it comes back otherwise. */
+    private static final List<BooleanProperty> SHOWN_WORK = List.of(BlockStateProperties.CRAFTING,
+            BlockStateProperties.LIT);
 
     @Override
     public Content air() {
@@ -78,8 +86,31 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public Content turned(Content block, Motion motion) {
-        BlockState state = motion.isMirrored() ? mirrored(block.state()) : block.state();
-        return new Content(withSides(state.rotate(rotation(motion)), block.state(), motion), block.data());
+        return new Content(turned(block.state(), motion),
+                isMoving(block) ? turnedOnItsWay(block.data(), motion) : block.data());
+    }
+
+    private static BlockState turned(BlockState block, Motion motion) {
+        BlockState state = motion.isMirrored() ? mirrored(block) : block;
+        return withSides(state.rotate(rotation(motion)), block, motion);
+    }
+
+    /** What a piston is pushing just now: only this block tells what it is and where it goes. */
+    private static boolean isMoving(Content block) {
+        return block.state().is(Blocks.MOVING_PISTON) && block.data() != null;
+    }
+
+    private static CompoundTag turnedOnItsWay(CompoundTag data, Motion motion) {
+        CompoundTag turned = data.copy();
+        data.read(PUSHED, BlockState.CODEC)
+                .ifPresent(pushed -> turned.store(PUSHED, BlockState.CODEC, turned(pushed, motion)));
+        data.read(PUSHED_TO, Direction.LEGACY_ID_CODEC)
+                .ifPresent(way -> turned.store(PUSHED_TO, Direction.LEGACY_ID_CODEC, turned(way, motion)));
+        return turned;
+    }
+
+    public static Direction turned(Direction direction, Motion motion) {
+        return rotation(motion).rotate(mirror(motion).mirror(direction));
     }
 
     /** The game does not turn the sides of a fire or of a chorus plant. */
@@ -89,9 +120,7 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
             BooleanProperty property = PipeBlock.PROPERTY_BY_DIRECTION.get(side);
             if (!state.hasProperty(property))
                 return turned;
-            after = after.setValue(
-                    PipeBlock.PROPERTY_BY_DIRECTION.get(rotation(motion).rotate(mirror(motion).mirror(side))),
-                    state.getValue(property));
+            after = after.setValue(PipeBlock.PROPERTY_BY_DIRECTION.get(turned(side, motion)), state.getValue(property));
         }
         return after;
     }
@@ -135,6 +164,11 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         return block.data() != null && !this.emptied(block).equals(block);
     }
 
+    /** Whether it works with what it holds, as a dropper does. */
+    public boolean isContainer(Content block) {
+        return block.createHolder(level, BlockPos.ZERO) instanceof Container;
+    }
+
     @Override
     public boolean canHold(Content block) {
         return block.data() != null;
@@ -172,6 +206,19 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
     public static boolean isSame(Block one, Block other) {
         return WeatheringCopper.getFirst(one) == WeatheringCopper.getFirst(other)
                 || GROWING.stream().anyMatch(same -> same.contains(one) && same.contains(other));
+    }
+
+    @Override
+    public boolean pushes(Content block) {
+        return block.state().getBlock() instanceof PistonBaseBlock || block.state().is(Blocks.PISTON_HEAD)
+                || block.state().is(Blocks.MOVING_PISTON);
+    }
+
+    @Override
+    public Content pushed(Content block) {
+        return !isMoving(block)
+                ? block
+                : block.data().read(PUSHED, BlockState.CODEC).map(state -> new Content(state, null)).orElse(block);
     }
 
     @Override
@@ -217,6 +264,9 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public boolean canTakeFrom(Content block, Content other) {
+        // What was being pushed is somewhere else now: it comes back as it was
+        if (isMoving(block))
+            return false;
         return this.isSameBlock(block, other) || block.data() != null && this.holdsItems(other)
                 && block.data().getString(TYPE).equals(other.data().getString(TYPE));
     }
@@ -226,6 +276,9 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         BlockState state = block.state();
         for (BooleanProperty shown : SHOWN_ITEMS)
             state = state.trySetValue(shown, data.state().getValueOrElse(shown, false));
+        for (BooleanProperty shown : SHOWN_WORK)
+            if (data.state().hasProperty(shown))
+                state = state.trySetValue(shown, data.state().getValue(shown));
         return new Content(state, data.data());
     }
 }

@@ -17,6 +17,7 @@ import io.github.quentingimenez.cromlech.operation.Selection;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ProjectStore;
+import io.github.quentingimenez.cromlech.world.Comparators;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.Mark;
@@ -162,7 +163,7 @@ public final class Works {
         Pending after = Pending.of(plan.level(), chosen).to(cell -> {
             Cell to = project.motion().apply(cell, plan.pivot());
             return changed.contains(to) ? to : null;
-        });
+        }).turned(project.motion());
         return new Extras(rooms(plan, project), Pending.of(plan.level(), changed), after, List.of());
     }
 
@@ -240,11 +241,27 @@ public final class Works {
         }
         List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
         Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
-        Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()), old.before(), gone);
+        Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()),
+                pendingBack(palette, back, old.before()), gone);
         List<Cell> left = extras.rooms().stream().filter(cell -> !isOpen(palette, cell)).toList();
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
                 level, back, decorations, saved.space(), extras,
                 Report.of(level, back, decorations, moved, saved.space(), changedSince, left));
+    }
+
+    /**
+     * Things go on as they were, but for those which come back with what they hold now: a dropper which dropped its
+     * item meanwhile would drop another one.
+     */
+    private static Pending pendingBack(WorldPalette palette, ChangeSet<Content> back, Pending before) {
+        Map<Cell, Cell> containers = new HashMap<>();
+        back.changes().forEach((cell, change) -> {
+            if (change.from() != null && palette.isContainer(change.after()))
+                containers.put(change.from(), cell);
+        });
+        Set<Cell> comeBack = Set.copyOf(containers.values());
+        return before.to(cell -> comeBack.contains(cell) ? null : cell)
+                .and(Pending.of(palette.level(), containers.keySet()).to(containers::get));
     }
 
     /** The game reads them a little after the blocks: until then a frame seems to be gone. */
@@ -382,6 +399,7 @@ public final class Works {
             }
             order.changes().changes().forEach((cell, change) -> change.after().write(order.level(), Content.pos(cell)));
             order.extras().after().put(order.level(), order.changes().changes().keySet());
+            Comparators.tell(order.level(), order.changes());
             taken.forEach(decoration -> decoration.put(order.level(), step));
             chunks.forEach(chunk -> Mark.set(order.level().getChunk(chunk.x(), chunk.z()), step));
         } catch (RuntimeException failure) {
@@ -415,6 +433,7 @@ public final class Works {
         }
         order.changes().changes().forEach((cell, change) -> change.before().write(order.level(), Content.pos(cell)));
         order.extras().before().put(order.level(), order.changes().changes().keySet());
+        Comparators.tell(order.level(), order.changes());
         taken.forEach(decoration -> decoration.putBack(order.level()));
     }
 
@@ -664,6 +683,7 @@ public final class Works {
                     entity.discard();
             }
         }
+        Comparators.tell(level, saved.changes());
         saved.decorations().forEach(decoration -> decoration.recover(level, step, isMarked));
         for (ChunkPos chunk : saved.chunks()) {
             LevelChunk there = level.getChunk(chunk.x(), chunk.z());
