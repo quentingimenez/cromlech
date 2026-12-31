@@ -18,6 +18,7 @@ import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
+import io.github.quentingimenez.cromlech.world.Pending;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -112,8 +113,18 @@ public final class Works {
         Set<Entity> moved = project.isCopy() ? Set.of() : Set.copyOf(entities);
         Space space = space(plan, project);
         return new Order(Order.Kind.APPLY, history.nextNumber(), project, plan.projectAfter(), level, plan.changes(),
-                decorations, space, new Extras(rooms(plan, project)),
+                decorations, space, extras(plan, project),
                 Report.of(level, plan.changes(), decorations, moved, space, List.of(), List.of()));
+    }
+
+    private static Extras extras(Plan plan, Project project) {
+        Set<Cell> changed = plan.changes().changes().keySet();
+        Set<Cell> chosen = plan.selection().cells();
+        Pending after = Pending.of(plan.level(), chosen).to(cell -> {
+            Cell to = project.motion().apply(cell, plan.pivot());
+            return changed.contains(to) ? to : null;
+        });
+        return new Extras(rooms(plan, project), Pending.of(plan.level(), changed), after);
     }
 
     /** Where nothing is, before and after, and where nobody expects to find something later. */
@@ -180,7 +191,8 @@ public final class Works {
                 moved.add(entity);
         }
         List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
-        Extras extras = saved.extras() == null ? Extras.NONE : saved.extras();
+        Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
+        Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()), old.before());
         List<Cell> left = extras.rooms().stream().filter(cell -> !isOpen(palette, cell)).toList();
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
                 level, back, decorations, saved.space(), extras,
@@ -305,6 +317,7 @@ public final class Works {
                     taken.add(there);
             }
             order.changes().changes().forEach((cell, change) -> change.after().write(order.level(), Content.pos(cell)));
+            order.extras().after().put(order.level(), order.changes().changes().keySet());
             taken.forEach(decoration -> decoration.put(order.level()));
         } catch (RuntimeException failure) {
             Cromlech.LOGGER.error("The change failed: everything is put back", failure);
@@ -336,6 +349,7 @@ public final class Works {
                 moved.discard();
         }
         order.changes().changes().forEach((cell, change) -> change.before().write(order.level(), Content.pos(cell)));
+        order.extras().before().put(order.level(), order.changes().changes().keySet());
         taken.forEach(decoration -> decoration.putBack(order.level()));
     }
 

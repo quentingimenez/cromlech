@@ -217,6 +217,36 @@ public class Stage5GameTest {
         return move(helper, new BlockPos(1, 1, 1), new BlockPos(1, 2, 3), new BlockPos(BY, 0, 0));
     }
 
+    @GameTest(maxTicks = 200)
+    public void whatIsPressedComesBackUp(GameTestHelper helper) {
+        Viewer viewer = preparePlates(helper);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        assertPressed(helper, true, PLATE.east(BY), BUTTON.east(BY));
+        helper.runAfterDelay(60, () -> {
+            assertPressed(helper, false, PLATE.east(BY), BUTTON.east(BY));
+            // It was pressed when it left: it is again, for the time which was left
+            request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        });
+        helper.runAfterDelay(120, () -> {
+            assertPressed(helper, false, PLATE, BUTTON);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(maxTicks = 200)
+    public void whatACopyPressesComesBackUp(GameTestHelper helper) {
+        Viewer viewer = preparePlates(helper);
+        viewer.edit(Edit.resetMotion());
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), true));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.runAfterDelay(60, () -> {
+            assertPressed(helper, false, PLATE, BUTTON, PLATE.east(BY), BUTTON.east(BY));
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
     // --- What a copy must not have twice
 
     @GameTest
