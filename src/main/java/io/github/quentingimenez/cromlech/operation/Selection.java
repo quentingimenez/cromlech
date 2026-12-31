@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.operation;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Column;
 import io.github.quentingimenez.cromlech.core.Layers;
+import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Polygon;
 import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
@@ -114,12 +115,8 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         })));
     }
 
-    /** What the building turns around: the middle of its lowest layer. */
+    /** What the building turns around, in half blocks. */
     public Cell pivot() {
-        int west = columns.stream().mapToInt(Column::x).min().orElseThrow();
-        int east = columns.stream().mapToInt(Column::x).max().orElseThrow();
-        int north = columns.stream().mapToInt(Column::z).min().orElseThrow();
-        int south = columns.stream().mapToInt(Column::z).max().orElseThrow();
-        return new Cell(Math.floorDiv(west + east, 2), bottom, Math.floorDiv(north + south, 2));
+        return Motion.pivot(columns);
     }
 }

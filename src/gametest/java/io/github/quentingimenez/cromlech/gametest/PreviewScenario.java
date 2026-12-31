@@ -254,7 +254,8 @@ final class PreviewScenario {
         owner.command("setblock 9 -51 14 barrier");
         this.pictures("9_turned");
         Motion motion = this.project().motion();
-        Cell pivot = new Cell(3, -61, 3);
+        // In half blocks: from 0 to 6, and from 0 to 7
+        Cell pivot = new Cell(6, 0, 7);
         for (int step = 0; step < 2; step++) {
             String when = step == 0 ? "turned" : "turned for real";
             for (int x = 1; x <= 2; x++)

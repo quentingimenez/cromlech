@@ -9,12 +9,14 @@ import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Report;
 import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Selection;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.Content;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
@@ -33,6 +35,7 @@ import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
 import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.Vec3;
 
 /** What a plan chooses, where it goes, and what the way back gives. */
 public class Stage2GameTest {
@@ -208,6 +211,52 @@ public class Stage2GameTest {
         viewer.edit(Edit.movePoint(1, from.offset(900, 0, 0), viewer.level().dimension()));
         viewer.edit(Edit.addPoint(from.offset(0, 0, 900), viewer.level().dimension()));
         viewer.cannot("polygon.too_large", () -> viewer.workshop().plan(project(viewer)));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private static Viewer build(GameTestHelper helper, int width, int depth) {
+        BlockPos.betweenClosed(ONE, ONE.offset(width - 1, 0, depth - 1))
+                .forEach(pos -> helper.setBlock(pos, Blocks.OAK_PLANKS));
+        helper.setBlock(ONE, Blocks.GOLD_BLOCK);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(0, 5, 0))));
+        viewer.box(ONE, ONE.offset(width - 1, 0, depth - 1));
+        return viewer;
+    }
+
+    /** An even side has its middle between two blocks. */
+    @GameTest
+    public void aBuildingTurnedOnItselfStaysOnItsPlace(GameTestHelper helper) {
+        for (int[] size : new int[][]{{4, 3}, {4, 2}, {3, 3}}) {
+            Viewer viewer = build(helper, size[0], size[1]);
+            for (Edit edit : List.of(Edit.turn(2), Edit.mirror(true), Edit.mirror(false))) {
+                viewer.edit(edit);
+                Plan plan = viewer.can(() -> viewer.workshop().plan(project(viewer)));
+                helper.assertTrue(new HashSet<>(plan.outlineAfter()).equals(new HashSet<>(plan.outlineBefore())),
+                        size[0] + " by " + size[1] + " goes elsewhere: " + project(viewer).motion());
+                viewer.edit(Edit.resetMotion());
+            }
+            Viewer.leave(viewer);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void fourTurnsForRealGiveThePlaceBack(GameTestHelper helper) {
+        Viewer viewer = build(helper, 4, 3);
+        Project before = project(viewer);
+        for (int i = 0; i < 4; i++) {
+            viewer.edit(Edit.turn(1));
+            done(viewer, Order.Kind.APPLY);
+        }
+        helper.assertBlockPresent(Blocks.GOLD_BLOCK, ONE);
+        helper.assertTrue(project(viewer).points().equals(before.points()), "The frame is at " + project(viewer));
+        for (int i = 0; i < 2; i++) {
+            viewer.edit(Edit.mirror(true));
+            done(viewer, Order.Kind.APPLY);
+        }
+        helper.assertBlockPresent(Blocks.GOLD_BLOCK, ONE);
         Viewer.leave(viewer);
         helper.succeed();
     }
