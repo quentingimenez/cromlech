@@ -155,15 +155,23 @@ public final class Works {
         Actor actor = Actor.of(player);
         if (kind == Order.Kind.APPLY) {
             Project project = workshop.current(actor);
-            workshop.checkEdit(actor, project);
+            this.checkMay(player, project, null);
             return new Request(kind, workshop.level(project), project, null);
         }
         Entry entry = this.find(player, number, kind == Order.Kind.REDO);
-        if (!entry.owner().equals(player.getUUID()) && !actor.canManage())
-            throw new Refusal("not_yours", entry.ownerName());
+        this.checkMay(player, entry.before(), entry);
         if (entry.dataVersion() != version())
             throw new Refusal("other_game_version");
         return new Request(kind, workshop.level(entry.before()), entry.before(), entry);
+    }
+
+    /** Asked again before a large change starts: it was worked out for a while. */
+    void checkMay(ServerPlayer player, Project project, @Nullable Entry entry) throws Refusal {
+        Actor actor = Actor.of(player);
+        if (entry == null)
+            workshop.checkEdit(actor, project);
+        else if (!entry.owner().equals(player.getUUID()) && !actor.canManage())
+            throw new Refusal("not_yours", entry.ownerName());
     }
 
     /** The one with this number, or the last one of the player. */
@@ -203,7 +211,7 @@ public final class Works {
         return SharedConstants.getCurrentVersion().dataVersion().version();
     }
 
-    private void checkMayApply(ServerPlayer player) throws Refusal {
+    void checkMayApply(ServerPlayer player) throws Refusal {
         if (!Actor.of(player).canApply())
             throw new Refusal("not_allowed");
         if (!cut.isEmpty())
