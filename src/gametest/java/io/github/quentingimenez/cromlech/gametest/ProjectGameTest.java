@@ -318,10 +318,10 @@ public class ProjectGameTest {
         }).thenIdle(6).thenExecute(() -> {
             viewer.deop();
             PreviewGameTest.use(viewer, two);
+            helper.assertTrue(points(viewer) == 1, "The wand adds without the right to use it");
             attack(viewer, one);
+            helper.assertTrue(points(viewer) == 1, "The wand removes without the right to use it");
             helper.assertBlockPresent(Blocks.STONE, one);
-            viewer.op();
-            helper.assertTrue(points(viewer) == 1, "The wand works without the right to use it");
             Viewer.leave(viewer);
         }).thenSucceed();
     }
