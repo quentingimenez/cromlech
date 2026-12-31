@@ -75,4 +75,26 @@ class MotionTest {
     void columnOfACellForgetsItsHeight() {
         assertEquals(new Column(4, -6), new Cell(4, 5, -6).column());
     }
+
+    /** The middle of a block goes to the middle of the block it goes to, and a corner to a corner. */
+    @Property
+    void spotsGoWithTheirBlock(@ForAll @IntRange(min = 0, max = 3) int turns, @ForAll boolean isMirrored,
+            @ForAll @IntRange(min = -20, max = 20) int x, @ForAll @IntRange(min = -20, max = 20) int z,
+            @ForAll @IntRange(min = -20, max = 20) int pivot) {
+        Motion motion = new Motion(turns, isMirrored, new Cell(3, -4, 5));
+        Cell around = new Cell(pivot, 7, -pivot);
+        Cell to = motion.apply(new Cell(x, 2, z), around);
+        assertEquals(new Spot(to.x() + 0.5, to.y() + 0.25, to.z() + 0.5),
+                motion.apply(new Spot(x + 0.5, 2.25, z + 0.5), around));
+    }
+
+    @Test
+    void aSpotTurnsClockwise() {
+        // A little to the east of the middle: then to the south, to the west and to the north
+        Spot spot = new Spot(0.75, 0, 0.5);
+        assertEquals(new Spot(0.5, 0, 0.75), Motion.NONE.turned(1).apply(spot, Cell.ZERO));
+        assertEquals(new Spot(0.25, 0, 0.5), Motion.NONE.turned(2).apply(spot, Cell.ZERO));
+        assertEquals(new Spot(0.5, 0, 0.25), Motion.NONE.turned(3).apply(spot, Cell.ZERO));
+        assertEquals(new Spot(0.25, 0, 0.5), Motion.NONE.mirroredEastWest().apply(spot, Cell.ZERO));
+    }
 }

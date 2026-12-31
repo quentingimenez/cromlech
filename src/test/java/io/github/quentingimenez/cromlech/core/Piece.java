@@ -31,6 +31,11 @@ record Piece(String name, int facing, String items) {
         }
 
         @Override
+        public boolean holdsItems(Piece piece) {
+            return !piece.items.isEmpty();
+        }
+
+        @Override
         public Piece emptied(Piece piece) {
             return new Piece(piece.name, piece.facing, "");
         }

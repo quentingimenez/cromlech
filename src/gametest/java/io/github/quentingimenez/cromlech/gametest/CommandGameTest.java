@@ -90,6 +90,23 @@ public class CommandGameTest {
         helper.assertTrue(project(viewer).healsGround(), "The ground is not mended");
         types(viewer, "ground leave", "ground.leave");
         types(viewer, "hide", "look.hidden");
+
+        types(viewer, "report", "refusal.nothing_to_change");
+        types(viewer, "move up 2", "motion.moved");
+        List<String> told = viewer.types("cromlech report");
+        helper.assertTrue(told.equals(List.of("cromlech.report.blocks", "cromlech.report.end")), "Report: " + told);
+        types(viewer, "confirm", "refusal.nothing_to_confirm");
+        types(viewer, "cancel", "refusal.nothing_to_cancel");
+        types(viewer, "history", "refusal.nothing_to_undo");
+        types(viewer, "apply", "work.applied");
+        helper.assertBlockPresent(Blocks.STONE, stone.above(2));
+        types(viewer, "undo", "work.undone");
+        helper.assertBlockPresent(Blocks.STONE, stone);
+        types(viewer, "redo", "work.redone");
+        told = viewer.types("cromlech history");
+        helper.assertTrue(told.equals(List.of("cromlech.history.applied", "cromlech.history.count")),
+                "History: " + told);
+        types(viewer, "undo", "work.undone");
         types(viewer, "point clear", "point.cleared");
         types(viewer, "delete " + name, "project.deleted");
         helper.assertTrue(viewer.workshop().store().get(name) == null, "Not deleted");

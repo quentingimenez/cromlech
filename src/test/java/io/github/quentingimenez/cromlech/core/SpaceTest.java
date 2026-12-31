@@ -1,0 +1,64 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Set;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.constraints.IntRange;
+import org.junit.jupiter.api.Test;
+
+class SpaceTest {
+    /** A floor and a roof with a room between them, at x 3 and z -2. */
+    private static final Space ROOM = new Space(List.of(new Cell(3, 4, -2), new Cell(3, 0, -2)));
+
+    /** As wide and as high as a player. */
+    private static boolean isIn(Space space, double x, double y, double z) {
+        return space.holds(new Spot(x - 0.3, y, z - 0.3), new Spot(x + 0.3, y + 1.8, z + 0.3));
+    }
+
+    @Test
+    void somebodyInTheRoomIsInTheWay() {
+        assertTrue(isIn(ROOM, 3.5, 1, -1.5));
+        assertTrue(isIn(ROOM, 3.5, 2.5, -1.5));
+    }
+
+    @Test
+    void somebodyOnTheRoofIsInTheWay() {
+        assertTrue(isIn(ROOM, 3.5, 5, -1.5));
+        assertFalse(isIn(ROOM, 3.5, 5.01, -1.5));
+    }
+
+    @Test
+    void somebodyUnderTheFloorIsNot() {
+        assertFalse(isIn(ROOM, 3.5, -1.8, -1.5));
+        assertTrue(isIn(ROOM, 3.5, -1.79, -1.5));
+    }
+
+    @Test
+    void somebodyAgainstTheWallIsNot() {
+        assertFalse(isIn(ROOM, 2.7, 1, -1.5));
+        assertTrue(isIn(ROOM, 2.71, 1, -1.5));
+        assertFalse(isIn(ROOM, 4.3, 1, -1.5));
+        assertTrue(isIn(ROOM, 4.29, 1, -1.5));
+        assertFalse(isIn(ROOM, 3.5, 1, -2.31));
+        assertTrue(isIn(ROOM, 3.5, 1, -2.29));
+        assertFalse(isIn(ROOM, 3.5, 1, -0.7));
+        assertTrue(isIn(ROOM, 3.5, 1, -0.71));
+    }
+
+    @Property
+    void insideABlockIsAlwaysInTheWay(@ForAll @IntRange(min = -40, max = 40) int x,
+            @ForAll @IntRange(min = -40, max = 40) int y, @ForAll @IntRange(min = -40, max = 40) int z) {
+        Space space = new Space(Set.of(new Cell(x, y, z)));
+        assertTrue(isIn(space, x + 0.5, y, z + 0.5));
+        assertEquals(false, isIn(space, x + 2.5, y, z + 0.5));
+        assertEquals(false, isIn(space, x + 0.5, y, z + 2.5));
+    }
+}

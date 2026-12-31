@@ -34,19 +34,6 @@ public final class Halo {
         boolean isFull(Cell cell);
     }
 
-    /** A place or a direction, not only between blocks. */
-    public record Spot(double x, double y, double z) {
-        public static Spot of(Cell cell) {
-            return new Spot(cell.x(), cell.y(), cell.z());
-        }
-
-        public Spot plus(Spot direction, double length) {
-            // Not a negative zero, which is another number than zero
-            return new Spot(x + direction.x * length + 0.0, y + direction.y * length + 0.0,
-                    z + direction.z * length + 0.0);
-        }
-    }
-
     /**
      * A flat piece of light, seen from its front only: its lowest left corner, and where its right, its top and its
      * front are. The distance is to the blocks, at its middle, up to 1.

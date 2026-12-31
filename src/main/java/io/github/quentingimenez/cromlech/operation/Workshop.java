@@ -3,6 +3,8 @@
 */
 package io.github.quentingimenez.cromlech.operation;
 
+import io.github.quentingimenez.cromlech.apply.Works;
+import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.OutlineStyle;
@@ -10,6 +12,7 @@ import io.github.quentingimenez.cromlech.project.PlayerSettings;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ProjectStore;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,15 +40,22 @@ public final class Workshop {
 
     private final MinecraftServer server;
     private final Map<UUID, Session> sessions = new HashMap<>();
+    private final Works works;
 
     private Workshop(MinecraftServer server) {
         this.server = server;
+        this.works = new Works(this, server);
     }
 
     public static Workshop of(MinecraftServer server) {
         if (current == null || current.server != server)
             current = new Workshop(server);
         return current;
+    }
+
+    /** Changes the world with the projects. */
+    public Works works() {
+        return works;
     }
 
     public ProjectStore store() {
@@ -110,6 +120,7 @@ public final class Workshop {
         this.store().setSettings(player, this.store().settings(player).withProject(Optional.of(name)));
         Session session = this.session(player);
         session.mode = PreviewMode.BEFORE;
+        session.shown = null;
         session.heldPoint = Session.NOTHING_HELD;
         this.setShown(player, true);
         this.redraw(player);
@@ -124,7 +135,7 @@ public final class Workshop {
         watching.forEach(player -> this.redraw(player.getUUID()));
     }
 
-    private void checkEdit(Actor actor, Project project) throws Refusal {
+    public void checkEdit(Actor actor, Project project) throws Refusal {
         if (!actor.canEdit(project))
             throw new Refusal("not_yours", project.ownerName());
     }
@@ -141,6 +152,7 @@ public final class Workshop {
         this.store().put(changed);
         for (ServerPlayer player : this.watching(project.name())) {
             Session session = this.session(player.getUUID());
+            session.shown = null;
             if (session.heldPoint >= changed.points().size())
                 session.heldPoint = Session.NOTHING_HELD;
             this.redraw(player.getUUID(), known);
@@ -148,11 +160,31 @@ public final class Workshop {
         return changed;
     }
 
+    /** After the world changed: the project is where its building is, and nobody looks at a preview any more. */
+    public void follow(Project from, Project to) {
+        for (ServerPlayer player : this.watching(from.name()))
+            this.session(player.getUUID()).mode = PreviewMode.BEFORE;
+        if (!from.equals(this.store().get(from.name())) || from.equals(to))
+            this.watching(from.name()).forEach(player -> this.redraw(player.getUUID()));
+        else
+            this.replace(from, to, null);
+    }
+
+    /** What the player saw is what will be done: otherwise they see it again first. */
+    public void checkShown(ServerPlayer player, ChangeSet<Content> changes) throws Refusal {
+        ChangeSet<Content> shown = this.session(player.getUUID()).shown;
+        if (shown == null || shown.isLike(changes, new WorldPalette(player.level())))
+            return;
+        this.redraw(player.getUUID());
+        this.session(player.getUUID()).shown = changes;
+        throw new Refusal("changed_since_shown");
+    }
+
     public Plan plan(Project project) throws Refusal {
         return Plan.of(project, this.level(project), LARGEST_VOLUME);
     }
 
-    private ServerLevel level(Project project) throws Refusal {
+    public ServerLevel level(Project project) throws Refusal {
         ServerLevel level = server.getLevel(project.dimension());
         if (level == null)
             throw new Refusal("no_such_dimension", project.dimension().identifier().toString());
@@ -319,6 +351,8 @@ public final class Workshop {
             session.mode = PreviewMode.BEFORE;
             session.isTooFar = unfinished.getKey().equals(Selection.NOT_LOADED);
         }
+        if (session.mode != PreviewMode.BEFORE && plan != null)
+            session.shown = plan.changes();
         Previews.show(player, project, plan, session.mode, settings, session.heldPoint);
     }
 
@@ -341,6 +375,7 @@ public final class Workshop {
 
     public void leave(ServerPlayer player) {
         Previews.forget(player);
+        works.leave(player);
         sessions.remove(player.getUUID());
     }
 }

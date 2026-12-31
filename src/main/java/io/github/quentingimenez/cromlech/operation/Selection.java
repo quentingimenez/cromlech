@@ -50,7 +50,7 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
     }
 
     /** Reading a far place would load it, or even create it, and stop the server for seconds. */
-    static void checkLoaded(Collection<Column> columns, ServerLevel level) throws Refusal {
+    public static void checkLoaded(Collection<Column> columns, ServerLevel level) throws Refusal {
         Set<ChunkPos> chunks = new HashSet<>();
         for (Column column : columns)
             chunks.add(new ChunkPos(column.x() >> 4, column.z() >> 4));

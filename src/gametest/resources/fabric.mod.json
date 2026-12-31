@@ -9,6 +9,7 @@
       "io.github.quentingimenez.cromlech.gametest.HorizonTest"
     ],
     "fabric-gametest": [
+      "io.github.quentingimenez.cromlech.apply.ApplyGameTest",
       "io.github.quentingimenez.cromlech.gametest.CommandGameTest",
       "io.github.quentingimenez.cromlech.gametest.PreviewGameTest",
       "io.github.quentingimenez.cromlech.gametest.ProjectGameTest",

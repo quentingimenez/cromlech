@@ -1,0 +1,64 @@
+{
+  "values": [
+    {
+      "id": "menhir:waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:deepslate_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:tuff_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:mud_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:resin_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:sandstone_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:red_sandstone_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:prismarine_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:nether_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:red_nether_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:polished_blackstone_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:end_stone_bricks_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:andesite_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:copper_block_waystone",
+      "required": false
+    },
+    {
+      "id": "menhir:quartz_block_waystone",
+      "required": false
+    }
+  ]
+}

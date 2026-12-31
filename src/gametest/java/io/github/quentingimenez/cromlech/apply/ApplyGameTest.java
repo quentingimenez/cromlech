@@ -1,0 +1,556 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.apply;
+
+import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
+import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.gametest.Viewer;
+import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Refusal;
+import io.github.quentingimenez.cromlech.preview.PreviewMode;
+import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.world.Content;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.BiConsumer;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.ItemFrame;
+import net.minecraft.world.entity.decoration.painting.Painting;
+import net.minecraft.world.entity.decoration.painting.PaintingVariants;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** In the package it tests: a crash and a failure cannot be asked for from outside. */
+public class ApplyGameTest {
+    /** A wall with a chest against it, a torch and an item frame on it, and an armor stand. */
+    private static final BlockPos WALL = new BlockPos(1, 1, 2);
+    private static final BlockPos CHEST = new BlockPos(1, 1, 3);
+    private static final BlockPos TORCH = new BlockPos(1, 2, 3);
+    private static final BlockPos STAND = new BlockPos(1, 1, 4);
+    private static final int BY = 4;
+
+    private static Viewer prepare(GameTestHelper helper) {
+        helper.setBlock(WALL.below(), Blocks.STONE);
+        helper.setBlock(WALL, Blocks.STONE);
+        helper.setBlock(WALL.above(), Blocks.STONE);
+        fill(helper, CHEST, Blocks.CHEST, 3);
+        helper.setBlock(TORCH, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.SOUTH));
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(WALL, STAND.above());
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), false));
+        return viewer;
+    }
+
+    private static void fill(GameTestHelper helper, BlockPos pos, Block block, int diamonds) {
+        helper.setBlock(pos, block);
+        helper.getBlockEntity(pos, BaseContainerBlockEntity.class).setItem(0, new ItemStack(Items.DIAMOND, diamonds));
+    }
+
+    private static int diamonds(GameTestHelper helper, BlockPos pos) {
+        return helper.getLevel().getBlockEntity(helper.absolutePos(pos)) instanceof BaseContainerBlockEntity container
+                ? container.getItem(0).getCount()
+                : -1;
+    }
+
+    private static <T extends Entity> List<T> around(GameTestHelper helper, Class<T> type) {
+        return helper.getLevel().getEntitiesOfClass(type,
+                new AABB(helper.absolutePos(BlockPos.ZERO)).expandTowards(8, 8, 8).inflate(1));
+    }
+
+    private static Works works(Viewer viewer) {
+        return viewer.workshop().works();
+    }
+
+    private static Works.Answer request(Viewer viewer, Order.Kind kind, Works.Outcome wanted) {
+        Works.Answer answer = viewer.can(() -> works(viewer).request(viewer.player, kind, null));
+        viewer.helper.assertTrue(answer.outcome() == wanted, kind + " is " + answer);
+        return answer;
+    }
+
+    private static Project project(Viewer viewer) {
+        return viewer.can(() -> viewer.workshop().current(viewer.actor()));
+    }
+
+    private static void assertMoved(GameTestHelper helper, boolean isMoved, int diamonds) {
+        BlockPos by = new BlockPos(BY, 0, 0);
+        BlockPos here = isMoved ? by : BlockPos.ZERO;
+        BlockPos there = isMoved ? BlockPos.ZERO : by;
+        helper.assertBlockPresent(Blocks.STONE, WALL.offset(here));
+        helper.assertBlockPresent(Blocks.STONE, WALL.above().offset(here));
+        helper.assertBlockPresent(Blocks.WALL_TORCH, TORCH.offset(here));
+        helper.assertTrue(diamonds(helper, CHEST.offset(here)) == diamonds,
+                "The chest holds " + diamonds(helper, CHEST.offset(here)));
+        for (BlockPos pos : List.of(WALL, WALL.above(), TORCH, CHEST))
+            helper.assertBlockPresent(Blocks.AIR, pos.offset(there));
+        helper.assertItemEntityCountIs(Items.DIAMOND, CHEST, 8, 0);
+        helper.assertItemEntityCountIs(Items.TORCH, CHEST, 8, 0);
+    }
+
+    @GameTest
+    public void applyUndoAndDoAgain(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Project before = project(viewer);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        assertMoved(helper, true, 3);
+        Project after = project(viewer);
+        helper.assertTrue(after.points().equals(before.points().stream().map(pos -> pos.east(BY)).toList())
+                && after.motion().equals(Motion.NONE), "The project did not follow: " + after);
+        viewer.cannot("nothing_to_change", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+
+        // What the chest holds now comes back, not what it held
+        fill(helper, CHEST.east(BY), Blocks.CHEST, 1);
+        helper.assertTrue(request(viewer, Order.Kind.UNDO, Works.Outcome.DONE).order().number() == number,
+                "Another entry");
+        assertMoved(helper, false, 1);
+        helper.assertTrue(project(viewer).equals(before), "The project did not come back: " + project(viewer));
+        viewer.cannot("nothing_to_undo", () -> works(viewer).request(viewer.player, Order.Kind.UNDO, null));
+
+        fill(helper, CHEST, Blocks.CHEST, 7);
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        assertMoved(helper, true, 7);
+        helper.assertTrue(project(viewer).equals(after), "The project did not follow again");
+        viewer.cannot("nothing_to_redo", () -> works(viewer).request(viewer.player, Order.Kind.REDO, null));
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        assertMoved(helper, false, 7);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The last one done is the first undone, whatever their numbers are. */
+    @GameTest
+    public void undoGoesBackInOrder(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int first = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        viewer.edit(Edit.move(new BlockPos(0, 2, 0), false));
+        int second = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        for (int number : new int[]{second, first})
+            helper.assertTrue(request(viewer, Order.Kind.UNDO, Works.Outcome.DONE).order().number() == number,
+                    "Not undone in order");
+        assertMoved(helper, false, 3);
+        for (int number : new int[]{first, second})
+            helper.assertTrue(request(viewer, Order.Kind.REDO, Works.Outcome.DONE).order().number() == number,
+                    "Not done again in order");
+        helper.assertBlockPresent(Blocks.CHEST, CHEST.east(BY).above(2));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void decorationsGoAlong(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        BlockPos wall = helper.absolutePos(WALL.above());
+        // On the back of the wall: out of the selection
+        ItemFrame frame = new ItemFrame(helper.getLevel(), wall.north(), Direction.NORTH);
+        frame.setItem(new ItemStack(Items.CLOCK), false);
+        ArmorStand stand = helper.spawn(EntityTypes.ARMOR_STAND, STAND);
+        stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        stand.setYRot(90);
+        // On another wall, which stays
+        helper.setBlock(new BlockPos(1, 2, 6), Blocks.STONE);
+        ItemFrame other = new ItemFrame(helper.getLevel(), helper.absolutePos(new BlockPos(1, 2, 5)), Direction.NORTH);
+        helper.getLevel().addFreshEntity(frame);
+        helper.getLevel().addFreshEntity(other);
+        Vec3 from = frame.position();
+
+        Report report = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().report();
+        helper.assertTrue(report.decorations() == 2, "Decorations: " + report);
+        ItemFrame moved = (ItemFrame) helper.getLevel().getEntity(frame.getUUID());
+        helper.assertTrue(moved != null && moved.position().equals(from.add(BY, 0, 0))
+                && moved.getDirection() == Direction.NORTH && moved.survives(), "The frame is " + moved);
+        helper.assertTrue(helper.getLevel().getEntity(stand.getUUID()) instanceof ArmorStand there
+                && there.blockPosition().equals(helper.absolutePos(STAND.east(BY))) && there.getYRot() == 90
+                && there.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "The stand did not go along");
+        helper.assertTrue(!other.isRemoved() && other.blockPosition().equals(helper.absolutePos(new BlockPos(1, 2, 5))),
+                "The other frame moved");
+
+        // What the frame shows now comes back with it
+        moved.setItem(new ItemStack(Items.COMPASS), false);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        helper.assertTrue(helper.getLevel().getEntity(frame.getUUID()) instanceof ItemFrame back
+                && back.position().equals(from) && back.getItem().is(Items.COMPASS), "The frame did not come back");
+        helper.assertTrue(around(helper, ItemFrame.class).size() == 2 && around(helper, ArmorStand.class).size() == 1,
+                "Some decorations are there twice");
+
+        // One which was taken away stays away
+        helper.getLevel().getEntity(stand.getUUID()).discard();
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        helper.assertTrue(around(helper, ArmorStand.class).isEmpty(), "The stand came back from nowhere");
+        around(helper, ItemFrame.class).forEach(Entity::discard);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Four blocks wide: its place is not in the middle of what it covers. */
+    @GameTest
+    public void paintingsTurnWithTheirWall(GameTestHelper helper) {
+        for (int turn = 0; turn < 4; turn++) {
+            for (boolean isMirrored : new boolean[]{false, true}) {
+                List<BlockPos> wall = List.of(new BlockPos(2, 1, 4), new BlockPos(3, 1, 4), new BlockPos(4, 1, 4),
+                        new BlockPos(5, 1, 4));
+                wall.forEach(pos -> helper.setBlock(pos, Blocks.STONE));
+                Painting painting = new Painting(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 3)),
+                        Direction.NORTH, helper.getLevel().registryAccess().lookupOrThrow(Registries.PAINTING_VARIANT)
+                                .getOrThrow(PaintingVariants.COURBET));
+                helper.assertTrue(painting.survives(), "The painting is badly put");
+                helper.getLevel().addFreshEntity(painting);
+                Viewer viewer = Viewer.builder(helper);
+                viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(0, 1, 0))));
+                viewer.box(wall.getFirst(), wall.getLast());
+                viewer.edit(Edit.move(new BlockPos(0, 3, 0), false));
+                for (int i = 0; i < turn; i++)
+                    viewer.edit(Edit.turn(1));
+                if (isMirrored)
+                    viewer.edit(Edit.mirror(true));
+                request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+                List<Painting> paintings = around(helper, Painting.class);
+                helper.assertTrue(paintings.size() == 1 && paintings.getFirst().survives(),
+                        "Turned " + turn + ", mirrored " + isMirrored + ": " + paintings);
+                request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+                paintings = around(helper, Painting.class);
+                helper.assertTrue(
+                        paintings.size() == 1
+                                && paintings.getFirst().getBoundingBox().equals(painting.getBoundingBox()),
+                        "Not back: " + paintings);
+                paintings.getFirst().discard();
+                Viewer.leave(viewer);
+            }
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void lostItemsMustBeConfirmed(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        BlockPos barrel = CHEST.east(BY);
+        fill(helper, barrel, Blocks.BARREL, 9);
+        Report report = request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED).order().report();
+        helper.assertTrue(report.lost().equals(List.of(Content.cell(helper.absolutePos(barrel)))), "Lost: " + report);
+        helper.assertTrue(diamonds(helper, barrel) == 9 && diamonds(helper, CHEST) == 3, "It did not wait");
+
+        helper.assertTrue(works(viewer).cancel(viewer.player), "Nothing to cancel");
+        viewer.cannot("nothing_to_confirm", () -> works(viewer).confirm(viewer.player));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED);
+        // Agreeing is only about what was told
+        BlockPos other = WALL.east(BY);
+        fill(helper, other, Blocks.BARREL, 2);
+        Works.Answer again = viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(again.outcome() == Works.Outcome.ASKED && again.order().report().lost().size() == 2,
+                "Confirmed without telling: " + again);
+        Works.Answer done = viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(done.outcome() == Works.Outcome.DONE, "Not done: " + done);
+        helper.assertTrue(diamonds(helper, barrel) == 3, "The chest is not there");
+
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        helper.assertTrue(diamonds(helper, barrel) == 9 && diamonds(helper, other) == 2 && diamonds(helper, CHEST) == 3,
+                "Not everything came back");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void whatWouldFallMustBeConfirmed(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        // One which stays on a wall which goes
+        BlockPos left = WALL.above().west();
+        helper.setBlock(left, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.WEST));
+        // Sand whose support goes, and some which hangs in the air already
+        BlockPos sand = WALL.above(2);
+        helper.setBlock(sand, Blocks.SAND);
+        helper.getLevel().setBlock(helper.absolutePos(new BlockPos(6, 5, 6)), Blocks.SAND.defaultBlockState(),
+                Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+        viewer.box(WALL, STAND.above());
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), false));
+        viewer.edit(Edit.chooseBlock(helper.absolutePos(sand), false));
+        List<Cell> loose = request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED).order().report().loose();
+        helper.assertTrue(loose.size() == 2 && loose.contains(Content.cell(helper.absolutePos(left)))
+                && loose.contains(Content.cell(helper.absolutePos(sand))), "Loose: " + loose);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void onlyWhatWasShownIsApplied(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.can(() -> {
+            viewer.workshop().look(viewer.player, PreviewMode.AFTER);
+            return null;
+        });
+        helper.setBlock(WALL.above(), Blocks.GOLD_BLOCK);
+        viewer.cannot("changed_since_shown", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        helper.assertBlockPresent(Blocks.GOLD_BLOCK, WALL.above());
+        helper.assertTrue(viewer.sees(WALL.above().east(BY)).is(Blocks.GOLD_BLOCK), "It is not shown again");
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.assertBlockPresent(Blocks.GOLD_BLOCK, WALL.above().east(BY));
+        helper.assertTrue(viewer.workshop().mode(viewer.player.getUUID()) == PreviewMode.BEFORE, "Still a preview");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void itWaitsUntilNobodyIsInside(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Viewer visitor = Viewer.visitor(helper, GameType.SURVIVAL);
+        visitor.standAt(Vec3.atBottomCenterOf(helper.absolutePos(CHEST.above())));
+        visitor.forgetPackets();
+        request(viewer, Order.Kind.APPLY, Works.Outcome.WAITING);
+        // Somebody else does something meanwhile
+        Viewer other = Viewer.builder(helper);
+        helper.setBlock(new BlockPos(7, 1, 0), Blocks.STONE);
+        other.box(new BlockPos(7, 1, 0), new BlockPos(7, 1, 0).above());
+        other.edit(Edit.move(new BlockPos(0, 2, 0), false));
+        request(other, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.assertTrue(visitor.told().contains("cromlech.work.step_out"), "Not asked to step out");
+        helper.runAfterDelay(5, () -> {
+            assertMoved(helper, false, 3);
+            visitor.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        });
+        helper.runAfterDelay(10, () -> {
+            assertMoved(helper, true, 3);
+            helper.assertTrue(viewer.told().contains("cromlech.work.done_now"), "Not told");
+            Viewer.leave(viewer, visitor, other);
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void whatChangedWhileWaitingIsNotDone(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(CHEST.above())));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.WAITING);
+        helper.setBlock(WALL.above(), Blocks.GOLD_BLOCK);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        helper.runAfterDelay(5, () -> {
+            helper.assertBlockPresent(Blocks.GOLD_BLOCK, WALL.above());
+            helper.assertTrue(viewer.told().contains("cromlech.refusal.changed_while_waiting"), "Not told");
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void buildingSinceMustBeConfirmed(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.setBlock(WALL, Blocks.GOLD_BLOCK);
+        Report report = request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED).order().report();
+        helper.assertTrue(report.changedSince().equals(List.of(Content.cell(helper.absolutePos(WALL)))),
+                "Changed: " + report);
+        helper.assertBlockPresent(Blocks.GOLD_BLOCK, WALL);
+        Works.Answer done = viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(done.outcome() == Works.Outcome.DONE, "Not done: " + done);
+        assertMoved(helper, false, 3);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void rightsAreChecked(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Viewer other = Viewer.builder(helper);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        other.cannot("not_yours", () -> works(other).request(other.player, Order.Kind.UNDO, number));
+        other.cannot("nothing_to_undo", () -> works(other).request(other.player, Order.Kind.UNDO, null));
+        viewer.deop();
+        viewer.cannot("not_allowed", () -> works(viewer).request(viewer.player, Order.Kind.UNDO, number));
+        viewer.op();
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        // Taken away between the question and the answer
+        fill(helper, CHEST.east(BY), Blocks.BARREL, 9);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED);
+        viewer.deop();
+        viewer.cannot("not_allowed", () -> works(viewer).confirm(viewer.player));
+        assertBarrel(helper);
+        viewer.op();
+        Viewer.leave(viewer, other);
+        helper.succeed();
+    }
+
+    private static void assertBarrel(GameTestHelper helper) {
+        helper.assertTrue(diamonds(helper, CHEST.east(BY)) == 9, "It was applied");
+    }
+
+    @GameTest
+    public void someBlocksCannotMove(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        helper.setBlock(STAND, Blocks.LODESTONE);
+        viewer.cannot("bound_to_place", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        assertMoved(helper, false, 3);
+        viewer.edit(Edit.chooseBlock(helper.absolutePos(STAND), false));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.assertBlockPresent(Blocks.LODESTONE, STAND);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Its items would otherwise be taken from a chest which is not there any more, and exist twice. */
+    @GameTest
+    public void openChestsAreClosed(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.player.openMenu(helper.getBlockEntity(CHEST, BaseContainerBlockEntity.class));
+        helper.assertTrue(viewer.player.containerMenu != viewer.player.inventoryMenu, "The chest is not open");
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.assertTrue(viewer.player.containerMenu == viewer.player.inventoryMenu, "The chest is still open");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    // --- The disk
+
+    private static Path file(GameTestHelper helper, int number, boolean isOpen) {
+        MinecraftServer server = helper.getLevel().getServer();
+        return server.getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history")
+                .resolve(number + (isOpen ? ".open.nbt" : ".nbt"));
+    }
+
+    @GameTest(maxTicks = 200)
+    public void theDiskIsToldBeforeAndAfter(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        helper.assertTrue(Files.exists(file(helper, number, true)), "Not written before");
+        helper.succeedWhen(() -> {
+            helper.assertTrue(Files.exists(file(helper, number, false)) && !Files.exists(file(helper, number, true)),
+                    "Still open");
+            Viewer.leave(viewer);
+        });
+    }
+
+    /** Puts the world back as an older save had it, here or there, then starts again like the server does. */
+    private static void crash(Viewer viewer, Works.Answer done, List<BlockPos> notSaved) {
+        Map<Cell, Change<Content>> changes = done.order().changes().changes();
+        for (BlockPos pos : notSaved) {
+            BlockPos at = viewer.helper.absolutePos(pos);
+            changes.get(Content.cell(at)).before().write(viewer.level(), at);
+        }
+        Works again = new Works(viewer.workshop(), viewer.level().getServer());
+        // Those of the other tests are not cut
+        again.cut.removeIf(saved -> saved.entry().number() != done.order().number());
+        viewer.helper.assertTrue(again.cut.size() == 1, "Not seen as cut");
+        again.tick();
+        viewer.helper.assertTrue(again.cut.isEmpty(), "Not finished");
+    }
+
+    @GameTest
+    public void aCrashLeavesNoHalf(GameTestHelper helper) {
+        List<BlockPos> here = List.of(WALL, WALL.above(), CHEST, TORCH);
+        List<BlockPos> there = here.stream().map(pos -> pos.east(BY)).toList();
+        for (List<BlockPos> notSaved : List.of(here, there, List.<BlockPos>of())) {
+            Viewer viewer = prepare(helper);
+            ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(WALL.above().north()),
+                    Direction.NORTH);
+            helper.getLevel().addFreshEntity(frame);
+            Works.Answer done = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+            // The frame was saved in neither place, or in the old one
+            Entity moved = helper.getLevel().getEntity(frame.getUUID());
+            moved.discard();
+            if (notSaved == here)
+                done.order().decorations().getFirst().putBack(helper.getLevel());
+            crash(viewer, done, notSaved);
+            assertMoved(helper, true, 3);
+            List<ItemFrame> frames = around(helper, ItemFrame.class);
+            helper.assertTrue(frames.size() == 1
+                    && frames.getFirst().blockPosition().equals(helper.absolutePos(WALL.above().north().east(BY))),
+                    "Frames: " + frames);
+            frames.getFirst().discard();
+            request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+            assertMoved(helper, false, 3);
+            Viewer.leave(viewer);
+        }
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aFailurePutsEverythingBack(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(WALL.above().north()), Direction.NORTH);
+        helper.getLevel().addFreshEntity(frame);
+        Order order = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
+        // Fails once, with half of the blocks written
+        Map<Cell, Change<Content>> changes = new LinkedHashMap<>(order.changes().changes()) {
+            private static final long serialVersionUID = 1;
+            private boolean hasFailed = false;
+
+            @Override
+            public void forEach(BiConsumer<? super Cell, ? super Change<Content>> action) {
+                int left = this.size() / 2;
+                for (Map.Entry<Cell, Change<Content>> entry : this.entrySet()) {
+                    if (!hasFailed && left-- == 0) {
+                        hasFailed = true;
+                        throw new IllegalStateException("On purpose");
+                    }
+                    action.accept(entry.getKey(), entry.getValue());
+                }
+            }
+        };
+        Order failing = new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
+                new ChangeSet<>(changes), order.decorations(), order.report());
+        viewer.cannot("failed", () -> {
+            works(viewer).carryOut(viewer.player, failing);
+            return null;
+        });
+        assertMoved(helper, false, 3);
+        List<ItemFrame> frames = around(helper, ItemFrame.class);
+        helper.assertTrue(frames.size() == 1 && frames.getFirst().position().equals(frame.position()),
+                "Frames: " + frames);
+        frames.getFirst().discard();
+        helper.assertTrue(works(viewer).history().get(order.number()) == null
+                && !Files.exists(file(helper, order.number(), true)), "The history tells about it");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void theHistoryIsReadAsItWasWritten(GameTestHelper helper) throws IOException, Refusal {
+        Viewer viewer = prepare(helper);
+        Order order = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
+        Path folder = Files.createTempDirectory("cromlech-history");
+        History history = new History(folder.resolve("new"));
+        for (int number = 1; number <= History.MOST_ENTRIES + 5; number++) {
+            Entry entry = new Entry(number, history.nextStep(), viewer.player.getUUID(), "Somebody", 7, false, 1,
+                    order.before(), order.after());
+            history.write(new Saved(entry, order.changes(), order.decorations()));
+            if (number > 2)
+                history.close(number);
+        }
+        helper.assertTrue(history.open().equals(List.of(1, 2)), "Open: " + history.open());
+        history.write(new Saved(history.get(50).flipped(history.nextStep(), 8), order.changes(), List.of()));
+        Files.writeString(folder.resolve("new").resolve("7000.nbt"), "not an entry");
+
+        // As after a restart: the oldest are gone, but not those the disk may not have
+        History again = new History(folder.resolve("new"));
+        helper.assertTrue(again.open().equals(List.of(1, 2, 50)), "Open again: " + again.open());
+        helper.assertTrue(again.get(3) == null && again.get(5) == null && again.get(6) != null && again.get(1) != null,
+                "Kept: " + again.all().stream().map(Entry::number).toList());
+        helper.assertTrue(again.get(50).isUndone() && !again.get(51).isUndone(), "The newest file is not read");
+        helper.assertTrue(again.nextNumber() == History.MOST_ENTRIES + 6 && again.nextStep() == history.nextStep(),
+                "Numbers are used twice");
+        Saved read = again.read(51, helper.getLevel().registryAccess());
+        helper.assertTrue(read.changes().equals(order.changes()), "Other blocks: " + read.changes());
+        helper.assertTrue(read.entry().equals(history.get(51)), "Another entry: " + read.entry());
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+}

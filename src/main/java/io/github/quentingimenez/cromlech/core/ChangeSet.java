@@ -4,9 +4,11 @@
 package io.github.quentingimenez.cromlech.core;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import org.jetbrains.annotations.Nullable;
 
@@ -32,13 +34,33 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
         return palette.isAir(change.after()) ? Kind.REMOVED : Kind.REPLACED;
     }
 
-    /**
-     * The blocks which are not those the plan was made with. What they hold may change at any time, and is left out.
-     */
-    public List<Cell> outdated(Palette<B> palette, Function<Cell, B> world) {
+    public int count(Kind kind, Palette<B> palette) {
+        return (int) changes.keySet().stream().filter(cell -> this.kind(cell, palette) == kind).count();
+    }
+
+    /** Once applied: where there is another block by now. A door which was opened is still the same block. */
+    public List<Cell> changedSince(Palette<B> palette, Function<Cell, B> world) {
         return changes.entrySet().stream()
-                .filter(entry -> !palette.matches(entry.getValue().before(), world.apply(entry.getKey())))
+                .filter(entry -> !palette.isSameBlock(entry.getValue().after(), world.apply(entry.getKey())))
                 .map(Map.Entry::getKey).toList();
+    }
+
+    /** The blocks which hold items and go away without being moved: what they hold is lost. */
+    public List<Cell> lost(Palette<B> palette) {
+        Set<Cell> moved = new HashSet<>();
+        changes.values().forEach(change -> moved.add(change.from()));
+        return changes.entrySet().stream()
+                .filter(entry -> !moved.contains(entry.getKey()) && palette.holdsItems(entry.getValue().before()))
+                .map(Map.Entry::getKey).toList();
+    }
+
+    /** The same blocks at the same places. Whether a lamp is on does not matter. */
+    public boolean isLike(ChangeSet<B> other, Palette<B> palette) {
+        return changes.keySet().equals(other.changes.keySet()) && changes.entrySet().stream().allMatch(entry -> {
+            Change<B> change = other.changes.get(entry.getKey());
+            return palette.isSameBlock(entry.getValue().before(), change.before())
+                    && palette.isSameBlock(entry.getValue().after(), change.after());
+        });
     }
 
     /**

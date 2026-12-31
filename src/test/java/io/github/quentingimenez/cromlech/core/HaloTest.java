@@ -54,16 +54,16 @@ class HaloTest {
         return Halo.around(Set.of(cells), world, PLENTY);
     }
 
-    private static double times(Halo.Spot one, Halo.Spot other) {
+    private static double times(Spot one, Spot other) {
         return one.x() * other.x() + one.y() * other.y() + one.z() * other.z();
     }
 
-    private static Halo.Spot spot(double x, double y, double z) {
-        return new Halo.Spot(x, y, z);
+    private static Spot spot(double x, double y, double z) {
+        return new Spot(x, y, z);
     }
 
     /** The strips an eye sees: the other ones are seen from behind. */
-    private static List<Halo.Strip> seen(List<Halo.Strip> strips, Halo.Spot eye) {
+    private static List<Halo.Strip> seen(List<Halo.Strip> strips, Spot eye) {
         return strips.stream().filter(strip -> times(strip.front(), eye.plus(strip.corner(), -1)) > 1e-9).toList();
     }
 
@@ -205,7 +205,7 @@ class HaloTest {
     void theLightFollowsTheDistance(@ForAll("flat") Set<Cell> cells, @ForAll("steps") int most) {
         Map<Pixel, Double> lit = new HashMap<>();
         for (Halo.Strip strip : Halo.around(cells, GROUND, most)) {
-            Halo.Spot end = strip.corner().plus(strip.right(), strip.width()).plus(strip.up(), strip.height());
+            Spot end = strip.corner().plus(strip.right(), strip.width()).plus(strip.up(), strip.height());
             int fromX = (int) Math.round(Math.min(strip.corner().x(), end.x()) * Halo.PARTS);
             int toX = (int) Math.round(Math.max(strip.corner().x(), end.x()) * Halo.PARTS);
             int fromZ = (int) Math.round(Math.min(strip.corner().z(), end.z()) * Halo.PARTS);
@@ -254,7 +254,7 @@ class HaloTest {
         assertEquals(wanted, new HashSet<>(Halo.around(turned, turnedWorld, PLENTY)));
     }
 
-    private static Halo.Spot turn(Halo.Spot spot) {
+    private static Spot turn(Spot spot) {
         return spot(spot.z(), spot.x(), spot.y());
     }
 

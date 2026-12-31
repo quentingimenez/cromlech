@@ -10,12 +10,16 @@ import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
 import io.github.quentingimenez.cromlech.core.Planner;
 import io.github.quentingimenez.cromlech.core.Segment;
+import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
 /** A project with the world as it is now: what is chosen, and what would change. */
@@ -30,6 +34,21 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
             if (level.isOutsideBuildHeight(cell.y()))
                 throw new Refusal("out_of_world");
         return new Plan(project, level, selection, pivot, changes);
+    }
+
+    /** The project once applied: around the building where it is now, with nothing left to do. */
+    public Project projectAfter() {
+        // Another copy may be wanted a little further
+        if (project.isCopy())
+            return project;
+        Motion motion = project.motion();
+        Function<List<BlockPos>, List<BlockPos>> moved = positions -> positions.stream()
+                .map(pos -> Content.pos(motion.apply(Content.cell(pos), pivot))).toList();
+        int up = motion.shift().y();
+        return project.withPoints(moved.apply(project.points()))
+                .withExceptions(moved.apply(project.added()), moved.apply(project.removed()))
+                .withHeight(Optional.of(new Height(selection.bottom() + up, selection.top() + up)))
+                .withMotion(Motion.NONE, false);
     }
 
     private static Set<Column> arrival(Motion motion, Selection selection, Cell pivot) {

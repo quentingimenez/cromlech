@@ -26,6 +26,21 @@ public record Motion(int turns, boolean isMirrored, Cell shift) {
         return new Motion(turns, isMirrored, shift.plus(by));
     }
 
+    /** Where something between the blocks goes. The pivot is the middle of a block. */
+    public Spot apply(Spot spot, Cell pivot) {
+        double middleX = pivot.x() + 0.5;
+        double middleZ = pivot.z() + 0.5;
+        double x = isMirrored ? middleX - spot.x() : spot.x() - middleX;
+        double z = spot.z() - middleZ;
+        Spot turned = switch (turns) {
+            case 1 -> new Spot(-z, spot.y(), x);
+            case 2 -> new Spot(-x, spot.y(), -z);
+            case 3 -> new Spot(z, spot.y(), -x);
+            default -> new Spot(x, spot.y(), z);
+        };
+        return new Spot(turned.x() + middleX + shift.x(), turned.y() + shift.y(), turned.z() + middleZ + shift.z());
+    }
+
     public Cell apply(Cell cell, Cell pivot) {
         Cell from = cell.minus(pivot);
         int x = isMirrored ? -from.x() : from.x();
