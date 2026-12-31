@@ -20,6 +20,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.Leashable;
 import net.minecraft.world.entity.animal.pig.Pig;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.decoration.LeashFenceKnotEntity;
 import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -376,6 +377,31 @@ public class Stage6GameTest {
 
     private static int signal(GameTestHelper helper, BlockPos comparator) {
         return helper.getBlockEntity(comparator, ComparatorBlockEntity.class).getOutputSignal();
+    }
+
+    /** They read frames too, and the frame of a copy is empty. */
+    @GameTest(environment = APART, maxTicks = 100)
+    public void comparatorsAreToldAboutFrames(GameTestHelper helper) {
+        floor(helper);
+        BlockPos comparator = new BlockPos(1, 2, 2);
+        put(helper, comparator,
+                Blocks.COMPARATOR.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.EAST));
+        put(helper, comparator.east(), Blocks.STONE.defaultBlockState());
+        ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(comparator.east(2)), Direction.EAST);
+        helper.getLevel().addFreshEntity(frame);
+        frame.setItem(new ItemStack(Items.DIAMOND));
+        frame.setRotation(3);
+        Viewer viewer = choose(helper, Edit.move(BY, true));
+        helper.runAfterDelay(5, () -> {
+            helper.assertTrue(signal(helper, comparator) == 4, "Before: " + signal(helper, comparator));
+            carryOut(viewer, Order.Kind.APPLY);
+        });
+        helper.runAfterDelay(15, () -> {
+            helper.assertTrue(signal(helper, comparator) == 4, "The first one: " + signal(helper, comparator));
+            int copied = signal(helper, comparator.offset(BY));
+            helper.assertTrue(copied == 0, "An empty frame gives " + copied);
+            leave(viewer);
+        });
     }
 
     // --- What to know before
