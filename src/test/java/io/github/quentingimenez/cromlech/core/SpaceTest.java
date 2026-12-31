@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 class SpaceTest {
     /** A floor and a roof with a room between them, at x 3 and z -2. */
-    private static final Space ROOM = new Space(List.of(new Cell(3, 4, -2), new Cell(3, 0, -2)));
+    private final Space room = new Space(List.of(new Cell(3, 4, -2), new Cell(3, 0, -2)));
 
     /** As wide and as high as a player. */
     private static boolean isIn(Space space, double x, double y, double z) {
@@ -25,32 +25,41 @@ class SpaceTest {
 
     @Test
     void somebodyInTheRoomIsInTheWay() {
-        assertTrue(isIn(ROOM, 3.5, 1, -1.5));
-        assertTrue(isIn(ROOM, 3.5, 2.5, -1.5));
+        assertTrue(isIn(room, 3.5, 1, -1.5));
+        assertTrue(isIn(room, 3.5, 2.5, -1.5));
     }
 
     @Test
     void somebodyOnTheRoofIsInTheWay() {
-        assertTrue(isIn(ROOM, 3.5, 5, -1.5));
-        assertFalse(isIn(ROOM, 3.5, 5.01, -1.5));
+        assertTrue(isIn(room, 3.5, 5, -1.5));
+        assertFalse(isIn(room, 3.5, 5.01, -1.5));
     }
 
     @Test
     void somebodyUnderTheFloorIsNot() {
-        assertFalse(isIn(ROOM, 3.5, -1.8, -1.5));
-        assertTrue(isIn(ROOM, 3.5, -1.79, -1.5));
+        assertFalse(isIn(room, 3.5, -1.8, -1.5));
+        assertTrue(isIn(room, 3.5, -1.79, -1.5));
     }
 
     @Test
     void somebodyAgainstTheWallIsNot() {
-        assertFalse(isIn(ROOM, 2.7, 1, -1.5));
-        assertTrue(isIn(ROOM, 2.71, 1, -1.5));
-        assertFalse(isIn(ROOM, 4.3, 1, -1.5));
-        assertTrue(isIn(ROOM, 4.29, 1, -1.5));
-        assertFalse(isIn(ROOM, 3.5, 1, -2.31));
-        assertTrue(isIn(ROOM, 3.5, 1, -2.29));
-        assertFalse(isIn(ROOM, 3.5, 1, -0.7));
-        assertTrue(isIn(ROOM, 3.5, 1, -0.71));
+        assertFalse(isIn(room, 2.7, 1, -1.5));
+        assertTrue(isIn(room, 2.71, 1, -1.5));
+        assertFalse(isIn(room, 4.3, 1, -1.5));
+        assertTrue(isIn(room, 4.29, 1, -1.5));
+        assertFalse(isIn(room, 3.5, 1, -2.31));
+        assertTrue(isIn(room, 3.5, 1, -2.29));
+        assertFalse(isIn(room, 3.5, 1, -0.7));
+        assertTrue(isIn(room, 3.5, 1, -0.71));
+    }
+
+    @Test
+    void touchingIsNotBeingInside() {
+        assertFalse(room.holds(new Spot(2, 1, -2), new Spot(3, 2, -1)));
+        assertFalse(room.holds(new Spot(4, 1, -2), new Spot(5, 2, -1)));
+        assertFalse(room.holds(new Spot(3, 1, -3), new Spot(4, 2, -2)));
+        assertFalse(room.holds(new Spot(3, 1, -1), new Spot(4, 2, 0)));
+        assertTrue(room.holds(new Spot(3, 1, -2), new Spot(4, 2, -1)));
     }
 
     @Property
