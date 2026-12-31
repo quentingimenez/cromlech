@@ -9,6 +9,7 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.CellSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.gui.Windows;
+import io.github.quentingimenez.cromlech.mixin.ChunkMapAccessor;
 import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
 import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
 import io.github.quentingimenez.cromlech.operation.Actor;
@@ -24,6 +25,7 @@ import io.github.quentingimenez.cromlech.world.Frozen;
 import io.github.quentingimenez.cromlech.world.Mark;
 import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -634,12 +636,15 @@ public final class Works {
             missing.entities().forEach(chunk -> entities.getEmptyChunks().remove(chunk.pack()));
         int number = done.entry().number();
         boolean isThere = true;
+        LongSet toWrite = ((ChunkMapAccessor) done.level().getChunkSource().chunkMap).getPendingUnloads().keySet();
         for (ChunkPos chunk : missing.blocks()) {
             LevelChunk there = done.level().getChunkSource().getChunkNow(chunk.x(), chunk.z());
             if (there != null && Mark.of(there) >= done.entry().step())
                 there.markUnsaved();
-            // It is written a little after it goes away: every change would be refused meanwhile, for nothing
-            else if (there != null || !leaving.computeIfAbsent(number, any -> new HashSet<>()).add(chunk))
+            // It is written after it goes away, much later when the server cannot keep up: every change would be
+            // refused meanwhile, for nothing
+            else if (!toWrite.contains(chunk.pack())
+                    && (there != null || !leaving.computeIfAbsent(number, any -> new HashSet<>()).add(chunk)))
                 isThere = false;
         }
         if (isThere)

@@ -6,6 +6,7 @@
   "mixins": [
     "BlockStateMixin",
     "BucketItemMixin",
+    "ChunkMapAccessor",
     "CommandSourceStackAccessor",
     "EntityStorageAccessor",
     "LevelMixin",
