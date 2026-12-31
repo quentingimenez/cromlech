@@ -6,18 +6,26 @@ package io.github.quentingimenez.cromlech.project;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.quentingimenez.cromlech.Cromlech;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import java.util.UUID;
 import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.level.storage.LevelResource;
 import org.jetbrains.annotations.Nullable;
 
 /** The projects and the settings of the players, saved with the world. */
@@ -62,6 +70,26 @@ public final class ProjectStore extends SavedData {
     public void remove(String name) {
         projects.remove(name);
         this.setDirty();
+    }
+
+    /** A project as it is written, or nothing when there is none with this name. */
+    public @Nullable Tag written(String name) {
+        Project project = projects.get(name);
+        return project == null ? null : Project.CODEC.encodeStart(NbtOps.INSTANCE, project).getOrThrow();
+    }
+
+    /** What {@link #written} gave when it was saved: the game does not tell when it could not write. */
+    public static boolean isOnDisk(MinecraftServer server, String name, @Nullable Tag written) {
+        Path file = server.getWorldPath(LevelResource.DATA).resolve(TYPE.id().getNamespace())
+                .resolve(TYPE.id().getPath() + ".dat");
+        try {
+            return Objects.equals(written,
+                    NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()).getCompoundOrEmpty("data")
+                            .getListOrEmpty("projects").compoundStream()
+                            .filter(project -> project.getStringOr("name", "").equals(name)).findFirst().orElse(null));
+        } catch (IOException | RuntimeException unreadable) {
+            return false;
+        }
     }
 
     public PlayerSettings settings(UUID player) {

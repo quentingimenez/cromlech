@@ -3,17 +3,25 @@
 */
 package io.github.quentingimenez.cromlech.apply;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
+import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
+import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Mark;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -24,9 +32,11 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.network.Filterable;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.cow.Cow;
 import net.minecraft.world.entity.decoration.ItemFrame;
@@ -42,6 +52,7 @@ import net.minecraft.world.level.block.entity.ShelfBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.storage.EntityStorage;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
@@ -49,9 +60,9 @@ import net.minecraft.world.phys.Vec3;
 public class Stage5GameTest {
     private static final BlockPos ONE = new BlockPos(1, 1, 1);
     private static final int BY = 4;
-    /** Always from one chunk to the next one, and above the other tests. */
+    /** Always from one chunk to the next one. */
     private static final BlockPos FAR = new BlockPos(16, 0, 0);
-    private static final int ABOVE = 40;
+    private static int places = 0;
 
     private static Viewer move(GameTestHelper helper, BlockPos from, BlockPos to, BlockPos by) {
         Viewer viewer = Viewer.builder(helper);
@@ -90,11 +101,16 @@ public class Stage5GameTest {
         return frame;
     }
 
+    /** Its own chunks, which no other test marks. */
+    private static BlockPos apart() {
+        return ONE.offset(0, 0, 1000 + 64 * places++);
+    }
+
     /** Runs once both places are there, with their entities. */
-    private static void whenLoaded(GameTestHelper helper, Runnable test) {
+    private static void whenLoaded(GameTestHelper helper, BlockPos place, Runnable test) {
         ServerLevel level = helper.getLevel();
-        BlockPos from = helper.absolutePos(ONE);
-        List<ChunkPos> chunks = new java.util.ArrayList<>();
+        BlockPos from = helper.absolutePos(place);
+        List<ChunkPos> chunks = new ArrayList<>();
         for (int x = -1; x <= 2; x++)
             for (int z = -1; z <= 1; z++)
                 chunks.add(new ChunkPos((from.getX() >> 4) + x, (from.getZ() >> 4) + z));
@@ -332,8 +348,8 @@ public class Stage5GameTest {
 
     private static Tag replaced(Tag tag, String from, String to) {
         try {
-            return net.minecraft.nbt.TagParser.create(NbtOps.INSTANCE).parseFully(tag.toString().replace(from, to));
-        } catch (com.mojang.brigadier.exceptions.CommandSyntaxException broken) {
+            return TagParser.create(NbtOps.INSTANCE).parseFully(tag.toString().replace(from, to));
+        } catch (CommandSyntaxException broken) {
             throw new IllegalStateException(broken);
         }
     }
@@ -356,7 +372,7 @@ public class Stage5GameTest {
         NbtIo.writeCompressed(tag, nested);
         byte[] whole = Files.readAllBytes(nested);
         Path cut = file(helper, (number + 1) + ".open.nbt");
-        Files.write(cut, java.util.Arrays.copyOf(whole, whole.length / 2));
+        Files.write(cut, Arrays.copyOf(whole, whole.length / 2));
         try {
             Works again = new Works(viewer.workshop(), helper.getLevel().getServer());
             helper.assertTrue(again.cut.stream().noneMatch(saved -> saved.entry().number() == number), "It was read");
@@ -383,9 +399,9 @@ public class Stage5GameTest {
     /** Each player who comes near receives all the shelves of a chunk at once, and is thrown out above 8 MiB. */
     @GameTest(maxTicks = 4000)
     public void aChunkDoesNotGetTooHeavy(GameTestHelper helper) {
-        whenLoaded(helper, () -> {
+        BlockPos from = apart();
+        whenLoaded(helper, from, () -> {
             ServerLevel level = helper.getLevel();
-            BlockPos from = ONE.above(ABOVE);
             BlockPos to = from.offset(FAR);
             heavy(level, helper.absolutePos(from));
             Viewer viewer = move(helper, from, from.above(), FAR);
@@ -400,7 +416,12 @@ public class Stage5GameTest {
             heavy(level, helper.absolutePos(from.above()));
             request(viewer, Order.Kind.REDO, Works.Outcome.ASKED);
             viewer.can(() -> works(viewer).confirm(viewer.player));
-            for (BlockPos pos : List.of(from, from.above(), to))
+            // Too heavy before as well: it does not get worse
+            heavy(level, helper.absolutePos(from));
+            Viewer other = move(helper, from, from.above(), new BlockPos(0, 5, 0));
+            request(other, Order.Kind.APPLY, Works.Outcome.DONE);
+            Viewer.leave(other);
+            for (BlockPos pos : List.of(from.above(5), from.above(6), to))
                 level.setBlockAndUpdate(helper.absolutePos(pos), Blocks.AIR.defaultBlockState());
             Viewer.leave(viewer);
             helper.succeed();
@@ -415,6 +436,313 @@ public class Stage5GameTest {
                         .compoundStream().filter(tag -> tag.getIntOr("x", 0) == pos.getX()
                                 && tag.getIntOr("y", 0) == pos.getY() && tag.getIntOr("z", 0) == pos.getZ())
                         .findFirst());
+    }
+
+    /** A write which fails leaves the game thinking that the chunk is saved: it does not write it again. */
+    @GameTest(maxTicks = 100000)
+    public void anEntryWaitsForItsChunks(GameTestHelper helper) {
+        BlockPos from = apart();
+        int[] number = {0};
+        long[] start = {0};
+        whenLoaded(helper, from, () -> {
+            chest(helper, from, 7);
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            number[0] = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+            start[0] = System.nanoTime();
+            Viewer.leave(viewer);
+        });
+        helper.onEachTick(() -> {
+            if (number[0] != 0 && System.nanoTime() - start[0] < 3_000_000_000L)
+                for (BlockPos pos : List.of(from, from.offset(FAR)))
+                    helper.getLevel().getChunkAt(helper.absolutePos(pos)).tryMarkSaved();
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(number[0] != 0 && isClosed(helper, number[0]), "Still open");
+            BlockPos to = helper.absolutePos(from.offset(FAR));
+            boolean isThere = onDisk(helper.getLevel(), to).isPresent();
+            helper.assertTrue(isThere, "Closed, and the disk does not have the chest");
+            helper.assertTrue(onDisk(helper.getLevel(), to.subtract(FAR)).isEmpty(), "The disk has it twice");
+        });
+    }
+
+    @GameTest(maxTicks = 100000)
+    public void closingIsTriedAgain(GameTestHelper helper) throws IOException {
+        helper.setBlock(ONE, Blocks.STONE);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        Viewer.leave(viewer);
+        // In the way of the file
+        Path way = file(helper, number, false);
+        Files.createDirectories(way.resolve("full"));
+        long start = System.nanoTime();
+        helper.succeedWhen(() -> {
+            helper.assertTrue(System.nanoTime() - start > 8_000_000_000L, "It has to fail first");
+            try {
+                if (Files.isDirectory(way)) {
+                    Files.delete(way.resolve("full"));
+                    Files.delete(way);
+                }
+            } catch (IOException exception) {
+                throw new IllegalStateException(exception);
+            }
+            helper.assertTrue(isClosed(helper, number), "Never closed");
+        });
+    }
+
+    /** Otherwise a crash leaves the building moved, and its project at the old place. */
+    @GameTest(maxTicks = 4000)
+    public void theProjectIsOnTheDiskToo(GameTestHelper helper) {
+        helper.setBlock(ONE, Blocks.STONE);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        Project after = viewer.can(() -> viewer.workshop().current(viewer.actor()));
+        Path projects = helper.getLevel().getServer().getWorldPath(LevelResource.DATA).resolve("cromlech")
+                .resolve("projects.dat");
+        helper.succeedWhen(() -> {
+            helper.assertTrue(isClosed(helper, number), "Still open");
+            try {
+                String all = NbtIo.readCompressed(projects, NbtAccounter.unlimitedHeap()).toString();
+                String wanted = Project.CODEC.encodeStart(NbtOps.INSTANCE, after).getOrThrow().toString();
+                helper.assertTrue(all.contains(wanted), "Closed, and the disk does not have the project");
+                Viewer.leave(viewer);
+            } catch (IOException exception) {
+                throw helper.assertionException(Component.literal("No projects on the disk"));
+            }
+        });
+    }
+
+    /** The game believes that it wrote a chunk without entities, and the write failed: the old frame is still there. */
+    @GameTest(maxTicks = 100000)
+    public void anEntryWaitsForItsDecorations(GameTestHelper helper) {
+        BlockPos from = apart();
+        int[] number = {0};
+        ServerLevel level = helper.getLevel();
+        EntityStorage storage = (EntityStorage) ((PersistentEntitySectionManagerAccessor) level.getEntityManager())
+                .getPermanentStorage();
+        ChunkPos chunk = ChunkPos.containing(helper.absolutePos(from.north()));
+        whenLoaded(helper, from, () -> {
+            helper.setBlock(from, Blocks.STONE);
+            frame(helper, from, new ItemStack(Items.DIAMOND));
+            level.save(null, true, false);
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            number[0] = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+            ((EntityStorageAccessor) storage).getEmptyChunks().add(chunk.pack());
+            Viewer.leave(viewer);
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(number[0] != 0 && isClosed(helper, number[0]), "Still open");
+            List<CompoundTag> old = ((EntityStorageAccessor) storage).getSimpleRegionStorage().read(chunk).join()
+                    .stream().flatMap(saved -> saved.getListOrEmpty("Entities").compoundStream()).toList();
+            helper.assertTrue(old.isEmpty(), "Closed, and the disk has the frame twice: " + old);
+        });
+    }
+
+    /** The save skips a chunk for a while: the server must not stop before it knows. */
+    @GameTest(maxTicks = 4000)
+    public void stoppingWaitsForTheDisk(GameTestHelper helper) {
+        BlockPos from = apart();
+        whenLoaded(helper, from, () -> {
+            chest(helper, from, 7);
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+            BlockPos to = helper.absolutePos(from.offset(FAR));
+            helper.getLevel().getChunkAt(to).tryMarkSaved();
+            works(viewer).close();
+            helper.assertTrue(isClosed(helper, number), "Still open");
+            helper.assertTrue(onDisk(helper.getLevel(), to).isPresent(),
+                    "Closed, and the disk does not have the chest");
+            helper.setBlock(from.offset(FAR), Blocks.AIR);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    // --- After a crash
+
+    private static CompoundTag read(Path file) {
+        try {
+            return NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    private static void write(Path file, CompoundTag tag) {
+        try {
+            NbtIo.writeCompressed(tag, file);
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
+    }
+
+    /** The chunk of this block as an older save had it. */
+    private static void forget(Order order, BlockPos pos) {
+        ChunkPos chunk = ChunkPos.containing(pos);
+        order.changes().changes().forEach((cell, change) -> {
+            if (ChunkPos.containing(Content.pos(cell)).equals(chunk))
+                change.before().write(order.level(), Content.pos(cell));
+        });
+        order.extras().before().to(cell -> ChunkPos.containing(Content.pos(cell)).equals(chunk) ? cell : null).put(
+                order.level(),
+                order.changes().changes().keySet().stream()
+                        .filter(cell -> ChunkPos.containing(Content.pos(cell)).equals(chunk))
+                        .collect(Collectors.toSet()));
+        Mark.set(order.level().getChunkAt(pos), 0);
+    }
+
+    /** What the server does when it starts again. */
+    private static Works start(Viewer viewer, int number) {
+        Works again = new Works(viewer.workshop(), viewer.level().getServer());
+        again.cut.removeIf(saved -> saved.entry().number() != number);
+        viewer.helper.assertTrue(again.cut.size() == 1, "Not seen as cut");
+        again.tick();
+        viewer.helper.assertTrue(again.cut.isEmpty(), "Not finished");
+        return again;
+    }
+
+    /** A chest arrives where another one was: only what they hold tells which one the disk has. */
+    @GameTest(maxTicks = 4000)
+    public void whatTheDiskHadIsLeftAlone(GameTestHelper helper) {
+        BlockPos from = apart();
+        whenLoaded(helper, from, () -> {
+            ServerLevel level = helper.getLevel();
+            BlockPos old = helper.absolutePos(from);
+            BlockPos to = old.offset(FAR);
+            for (List<BlockPos> notSaved : List.of(List.of(old), List.of(to), List.of(old, to), List.<BlockPos>of())) {
+                chest(helper, from, 9);
+                chest(helper, from.offset(FAR), 5);
+                Viewer viewer = move(helper, from, from.above(), FAR);
+                Order order = request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED).order();
+                order = viewer.can(() -> works(viewer).confirm(viewer.player)).order();
+                // Somebody takes two of them, and the disk knows it when it knows the chest
+                diamondsLeft(level, to, 7);
+                for (BlockPos pos : notSaved)
+                    forget(order, pos);
+                start(viewer, order.number());
+                int left = diamonds(level, to);
+                helper.assertTrue(left == (notSaved.contains(to) ? 9 : 7),
+                        "Not saved: " + notSaved + ", left: " + left);
+                helper.assertTrue(level.getBlockState(old).isAir(), "Twice, not saved: " + notSaved);
+                level.setBlockAndUpdate(to, Blocks.AIR.defaultBlockState());
+                Viewer.leave(viewer);
+            }
+            helper.succeed();
+        });
+    }
+
+    private static void diamondsLeft(ServerLevel level, BlockPos pos, int count) {
+        ((BaseContainerBlockEntity) level.getBlockEntity(pos)).getItem(0).setCount(count);
+    }
+
+    /** What was to happen soon is in the same chunk as the block. */
+    @GameTest(maxTicks = 4000)
+    public void whatIsPressedComesBackUpAfterACrash(GameTestHelper helper) {
+        BlockPos button = apart().above();
+        int[] ticks = {0};
+        whenLoaded(helper, button, () -> {
+            helper.setBlock(button.below(), Blocks.STONE);
+            helper.setBlock(button, Blocks.STONE_BUTTON.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE,
+                    AttachFace.FLOOR));
+            BlockPos at = helper.absolutePos(button);
+            ((ButtonBlock) Blocks.STONE_BUTTON).press(helper.getLevel().getBlockState(at), helper.getLevel(), at, null);
+            Viewer viewer = move(helper, button.below(), button, FAR);
+            Order order = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order();
+            forget(order, at.offset(FAR));
+            start(viewer, order.number());
+            assertPressed(helper, true, button.offset(FAR));
+            Viewer.leave(viewer);
+            ticks[0] = 1;
+        });
+        helper.onEachTick(() -> {
+            if (ticks[0] == 0 || ++ticks[0] < 60)
+                return;
+            assertPressed(helper, false, button.offset(FAR));
+            helper.setBlock(button.offset(FAR), Blocks.AIR);
+            helper.setBlock(button.offset(FAR).below(), Blocks.AIR);
+            helper.succeed();
+        });
+    }
+
+    /** Taken out of a frame, then undone: a crash must not give it back. */
+    @GameTest(maxTicks = 4000)
+    public void aCrashDoesNotFillAFrameAgain(GameTestHelper helper) {
+        BlockPos from = apart();
+        whenLoaded(helper, from, () -> {
+            for (String since : List.of("same", "taken", "gone")) {
+                helper.setBlock(from, Blocks.STONE);
+                ItemFrame frame = frame(helper, from, new ItemStack(Items.DIAMOND));
+                Viewer viewer = move(helper, from, from.above(), FAR);
+                Order apply = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order();
+                ServerLevel level = helper.getLevel();
+                ItemFrame moved = (ItemFrame) level.getEntity(frame.getUUID());
+                if (since.equals("taken"))
+                    moved.setItem(ItemStack.EMPTY);
+                if (since.equals("gone"))
+                    moved.discard();
+                Order undo = request(viewer, Order.Kind.UNDO, Works.Outcome.DONE).order();
+                // The disk only knows how it was at the start
+                forget(undo, helper.absolutePos(from));
+                Entity now = level.getEntity(frame.getUUID());
+                if (now != null)
+                    now.discard();
+                apply.decorations().getFirst().putBack(level);
+                start(viewer, undo.number());
+                now = level.getEntity(frame.getUUID());
+                String found = now == null ? "gone" : ((ItemFrame) now).getItem().isEmpty() ? "taken" : "same";
+                helper.assertTrue(found.equals(since), "It is " + found + " and not " + since);
+                helper.assertTrue(now == null || now.blockPosition().equals(helper.absolutePos(from).north()),
+                        "It moved");
+                if (now != null)
+                    now.discard();
+                Viewer.leave(viewer);
+            }
+            helper.succeed();
+        });
+    }
+
+    /** The game could not write a chunk, let it go and read it again as it was. */
+    @GameTest(maxTicks = 100000)
+    public void aChunkWhichCameBackIsFinished(GameTestHelper helper) {
+        BlockPos from = apart();
+        List<Works> own = new ArrayList<>();
+        int[] number = {0};
+        whenLoaded(helper, from, () -> {
+            chest(helper, from, 7);
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            // Meanwhile every change is refused: the other tests must not see it
+            Works works = new Works(viewer.workshop(), helper.getLevel().getServer());
+            works.cut.clear();
+            Order order = viewer.can(() -> works.request(viewer.player, Order.Kind.APPLY, null)).order();
+            forget(order, helper.absolutePos(from.offset(FAR)));
+            number[0] = order.number();
+            own.add(works);
+            Viewer.leave(viewer);
+        });
+        helper.onEachTick(() -> own.forEach(Works::tick));
+        helper.succeedWhen(() -> {
+            helper.assertTrue(number[0] != 0 && isClosed(helper, number[0]), "Still open");
+            BlockPos to = helper.absolutePos(from.offset(FAR));
+            int left = diamonds(helper.getLevel(), to);
+            helper.assertTrue(left == 7 && onDisk(helper.getLevel(), to).isPresent(), "The chest is lost: " + left);
+        });
+    }
+
+    /** The marks of the world count on when the history does not. */
+    @GameTest(maxTicks = 4000)
+    public void aDeletedHistoryDoesNotMislead(GameTestHelper helper) {
+        BlockPos from = apart();
+        whenLoaded(helper, from, () -> {
+            chest(helper, from, 7);
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            int high = works(viewer).history().nextStep() + 1000;
+            BlockPos to = helper.absolutePos(from.offset(FAR));
+            Mark.set(helper.getLevel().getChunkAt(to), high);
+            int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+            int step = works(viewer).history().get(number).step();
+            helper.assertTrue(step == high + 1 && Mark.of(helper.getLevel().getChunkAt(to)) == step, "Step " + step);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
     }
 
 }

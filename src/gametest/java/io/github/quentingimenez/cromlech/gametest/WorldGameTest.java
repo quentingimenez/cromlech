@@ -24,6 +24,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -292,13 +293,21 @@ public class WorldGameTest {
     }
 
     /** The largest selection, moved: the server must not stop for long. */
-    @GameTest
+    @GameTest(maxTicks = 4000)
     public void theLargestChangeIsMeasured(GameTestHelper helper) {
-        Viewer viewer = Viewer.builder(helper);
         BlockPos from = helper.absolutePos(BlockPos.ZERO).above(60);
-        for (int x = -2; x <= 5; x++)
-            for (int z = -2; z <= 5; z++)
-                helper.getLevel().getChunk((from.getX() >> 4) + x, (from.getZ() >> 4) + z);
+        List<ChunkPos> chunks = ChunkPos.rangeClosed(ChunkPos.containing(from.offset(24, 0, 24)), 4).toList();
+        chunks.forEach(chunk -> helper.getLevel().setChunkForced(chunk.x(), chunk.z(), true));
+        // The game reads the entities a little after the blocks
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(
+                        chunks.stream().allMatch(chunk -> helper.getLevel().areEntitiesLoaded(chunk.pack())),
+                        "Not loaded"))
+                .thenExecute(() -> measure(helper, from)).thenSucceed();
+    }
+
+    private static void measure(GameTestHelper helper, BlockPos from) {
+        Viewer viewer = Viewer.builder(helper);
         for (BlockPos pos : BlockPos.betweenClosed(from, from.offset(45, 45, 45)))
             helper.getLevel().setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         viewer.can(() -> viewer.workshop().create(viewer.actor(), null, viewer.level().dimension()));
@@ -315,6 +324,5 @@ public class WorldGameTest {
         for (BlockPos pos : BlockPos.betweenClosed(from, from.offset(45, 45, 45)))
             helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         Viewer.leave(viewer);
-        helper.succeed();
     }
 }
