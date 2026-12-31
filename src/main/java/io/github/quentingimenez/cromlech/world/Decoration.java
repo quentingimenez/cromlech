@@ -138,6 +138,13 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
                 .map(place -> ChunkPos.containing(BlockPos.containing(place))).toList();
     }
 
+    /** Where it was taken: it may have rolled away since the last change. A copy was nowhere. */
+    public Optional<ChunkPos> takenFrom() {
+        return before.isEmpty()
+                ? Optional.empty()
+                : data.read(Entity.TAG_POS, Vec3.CODEC).map(BlockPos::containing).map(ChunkPos::containing);
+    }
+
     /** Whether it will be in the world. */
     public boolean arrives(ServerLevel level) {
         return !after.isEmpty() && (before.isEmpty() || level.getEntity(id) != null);
@@ -275,9 +282,10 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         this.add(level, after, step);
     }
 
-    /** Puts it where it was. */
+    /** Puts it where it was taken. */
     public void putBack(ServerLevel level) {
-        this.add(level, before, 0);
+        if (!before.isEmpty())
+            this.add(level, place(data), 0);
     }
 
     private void add(ServerLevel level, CompoundTag place, int step) {

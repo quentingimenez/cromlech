@@ -276,7 +276,7 @@ public final class Works {
     /** The game reads them a little after the blocks: until then a frame seems to be gone. */
     private static void checkEntities(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations)
             throws Refusal {
-        Set<ChunkPos> chunks = Saved.chunks(changes, decorations);
+        Set<ChunkPos> chunks = Saved.places(changes, decorations);
         Selection.checkChunks(chunks, level);
         for (ChunkPos chunk : chunks)
             if (!level.areEntitiesLoaded(chunk.pack()))

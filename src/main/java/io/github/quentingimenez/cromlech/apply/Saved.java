@@ -46,12 +46,19 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
     /** How a structure names what a block or an entity holds. */
     private static final String WRAPPED = "nbt";
 
-    /** Where something changes. A painting may be in the chunk next to its wall. */
+    /** Where something changes, or was: after a crash, the disk may still have it there. */
     Set<ChunkPos> chunks() {
         return chunks(changes, decorations);
     }
 
     static Set<ChunkPos> chunks(ChangeSet<Content> changes, List<Decoration> decorations) {
+        Set<ChunkPos> chunks = places(changes, decorations);
+        decorations.forEach(decoration -> decoration.takenFrom().ifPresent(chunks::add));
+        return chunks;
+    }
+
+    /** Without where a cart rolled away. A painting may be in the chunk next to its wall. */
+    static Set<ChunkPos> places(ChangeSet<Content> changes, List<Decoration> decorations) {
         Set<ChunkPos> chunks = new HashSet<>();
         changes.changes().keySet().forEach(cell -> chunks.add(new ChunkPos(cell.x() >> 4, cell.z() >> 4)));
         decorations.forEach(decoration -> chunks.addAll(decoration.chunks()));

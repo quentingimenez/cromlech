@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.apply;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
+import java.io.IOException;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -24,6 +25,7 @@ import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
@@ -270,6 +272,29 @@ public class Stage6GameTest {
             helper.assertTrue(facing == (kind == Order.Kind.APPLY ? Direction.SOUTH : Direction.EAST),
                     kind + ": " + facing);
         }
+        leave(viewer);
+    }
+
+    /** A cart which rolled away is in a chunk of its own: after a crash, the game has to read that one too. */
+    @GameTest(environment = APART)
+    public void aCrashLooksWhereACartWas(GameTestHelper helper) throws IOException {
+        floor(helper);
+        ServerLevel level = helper.getLevel();
+        Entity cart = helper.spawn(EntityTypes.CHEST_MINECART, new BlockPos(2, 2, 2));
+        Viewer viewer = choose(helper, Edit.move(BY, false));
+        carryOut(viewer, Order.Kind.APPLY);
+        Vec3 away = level.getEntity(cart.getUUID()).position().add(0, 0, 32);
+        ChunkPos chunk = ChunkPos.containing(BlockPos.containing(away));
+        level.getChunk(chunk.x(), chunk.z());
+        level.getEntity(cart.getUUID()).setPos(away);
+        helper.assertTrue(level.getEntity(cart.getUUID()) != null, "Not there any more");
+        Order undo = carryOut(viewer, Order.Kind.UNDO);
+        Saved saved = viewer.workshop().works().history().read(undo.number(), level.registryAccess());
+        helper.assertTrue(saved.chunks().contains(chunk), chunk + " is not in " + saved.chunks());
+        // A failure puts it back there too
+        level.getEntity(cart.getUUID()).remove(Entity.RemovalReason.CHANGED_DIMENSION);
+        undo.decorations().getFirst().putBack(level);
+        helper.assertTrue(level.getEntity(cart.getUUID()).position().closerThan(away, 0.01), "Not put back there");
         leave(viewer);
     }
 
