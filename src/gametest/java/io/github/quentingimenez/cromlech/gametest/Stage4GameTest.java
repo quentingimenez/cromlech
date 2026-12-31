@@ -95,6 +95,36 @@ public class Stage4GameTest {
         helper.succeed();
     }
 
+    /** With another mod, somebody may fly in survival mode. */
+    @GameTest
+    public void whoeverFliesGoesThroughHiddenWalls(GameTestHelper helper) {
+        for (int y = 1; y <= 5; y++)
+            for (int z = 0; z <= 7; z++)
+                helper.setBlock(new BlockPos(2, y, z), Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(2, 1, 0), new BlockPos(2, 1, 7));
+        viewer.edit(Edit.move(new BlockPos(0, 10, 0), false));
+        viewer.player.setGameMode(GameType.SURVIVAL);
+        viewer.player.getAbilities().mayfly = true;
+        viewer.player.getAbilities().flying = true;
+        Vec3 start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 2, 3)));
+        Vec3 wall = start.add(-0.7, 0, 0);
+        viewer.standAt(start);
+        helper.assertFalse(this.canFlyTo(viewer, wall), "Went through a wall which is there");
+        viewer.standAt(start);
+        look(viewer, PreviewMode.AFTER);
+        helper.assertTrue(this.canFlyTo(viewer, wall), "Thrown back by a hidden wall");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private boolean canFlyTo(Viewer viewer, Vec3 place) {
+        viewer.player.connection.tick();
+        viewer.player.connection.handleClientTickEnd(new ServerboundClientTickEndPacket());
+        viewer.player.connection.handleMovePlayer(new ServerboundMovePlayerPacket.Pos(place, false, false));
+        return viewer.player.position().closerThan(place, 0.01);
+    }
+
     /** A project too far to be read is tried again each second: it must cost nothing. */
     @GameTest
     public void aFarShapeDoesNotSlowTheServer(GameTestHelper helper) {

@@ -3,6 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.mixin;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.tool.Carrying;
@@ -62,5 +63,11 @@ public abstract class ServerGamePacketListenerImplMixin {
     @ModifyReturnValue(method = "isEntityCollidingWithAnythingNew", at = @At("RETURN"))
     private boolean cromlech$flyThroughHiddenBlocks(boolean isColliding) {
         return isColliding && !Previews.isCovered(player);
+    }
+
+    /** In survival mode, being stopped by a wall is checked apart. */
+    @ModifyExpressionValue(method = "handlePlayerPositionChange", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;isInPostImpulseGraceTime()Z"))
+    private boolean cromlech$moveThroughHiddenBlocks(boolean isAllowed) {
+        return isAllowed || Previews.isCovered(player);
     }
 }
