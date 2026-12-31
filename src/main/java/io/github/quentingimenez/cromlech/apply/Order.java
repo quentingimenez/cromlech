@@ -43,5 +43,6 @@ public record Order(Kind kind, int number, Project before, Project after, Server
             Content there = Content.read(level, pos);
             throw new Refusal("bound_to_place", there.state().getBlock().getName(), pos.toShortString());
         }
+        Contents.check(this);
     }
 }

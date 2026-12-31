@@ -169,6 +169,63 @@ public class Stage5GameTest {
 
     // --- Contents which are broken, or made to harm
 
+    /** More than the game accepts: such a stack is dropped without a word when it is saved. */
+    @GameTest
+    public void whatCannotBeSavedDoesNotMove(GameTestHelper helper) {
+        BaseContainerBlockEntity chest = chest(helper, ONE, 3);
+        chest.getItem(0).setCount(120);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        viewer.cannot("unreadable", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        helper.assertTrue(diamonds(helper.getLevel(), helper.absolutePos(ONE)) == 120, "The chest changed");
+        chest.getItem(0).setCount(64);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void aFrameWhichCannotBeSavedDoesNotMove(GameTestHelper helper) {
+        helper.setBlock(ONE, Blocks.STONE);
+        ItemFrame frame = frame(helper, ONE, new ItemStack(Items.DIAMOND));
+        frame.getItem().setCount(120);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        viewer.cannot("unreadable", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        helper.assertTrue(!frame.isRemoved() && frame.getItem().getCount() == 120, "The frame changed");
+        frame.discard();
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** What goes away has to come back with an undo: it is saved as well. */
+    @GameTest
+    public void whatIsInTheWayIsReadToo(GameTestHelper helper) {
+        helper.setBlock(ONE, Blocks.STONE);
+        chest(helper, ONE.east(BY), 3).getItem(0).setCount(120);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        viewer.cannot("unreadable", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        helper.setBlock(ONE.east(BY), Blocks.AIR);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The mod an item came from is gone since. */
+    @GameTest
+    public void whatCannotBeReadBackIsNotUndone(GameTestHelper helper) throws IOException {
+        chest(helper, ONE.east(BY), 9);
+        helper.setBlock(ONE, Blocks.STONE);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED).order().number();
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        Path file = file(helper, number, true);
+        CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+        tag.put("contents", replaced(tag.get("contents"), "minecraft:diamond", "gone:ruby"));
+        NbtIo.writeCompressed(tag, file);
+        viewer.cannot("unreadable", () -> works(viewer).request(viewer.player, Order.Kind.UNDO, null));
+        helper.assertBlockPresent(Blocks.STONE, ONE.east(BY));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     private static Tag replaced(Tag tag, String from, String to) {
         try {
             return net.minecraft.nbt.TagParser.create(NbtOps.INSTANCE).parseFully(tag.toString().replace(from, to));
@@ -217,6 +274,32 @@ public class Stage5GameTest {
                 new WrittenBookContent(Filterable.passThrough("Heavy"), "Somebody", 0,
                         Collections.nCopies(100, Filterable.passThrough(Component.literal("a".repeat(32_000)))), true));
         ((ShelfBlockEntity) level.getBlockEntity(pos)).setItem(0, book);
+    }
+
+    /** Each player who comes near receives all the shelves of a chunk at once, and is thrown out above 8 MiB. */
+    @GameTest(maxTicks = 4000)
+    public void aChunkDoesNotGetTooHeavy(GameTestHelper helper) {
+        whenLoaded(helper, () -> {
+            ServerLevel level = helper.getLevel();
+            BlockPos from = ONE.above(ABOVE);
+            BlockPos to = from.offset(FAR);
+            heavy(level, helper.absolutePos(from));
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+            heavy(level, helper.absolutePos(from.above()));
+            // There were none before, or two far away from each other
+            viewer.cannot("too_heavy", () -> works(viewer).request(viewer.player, Order.Kind.UNDO, null));
+            helper.assertTrue(level.getBlockState(helper.absolutePos(to)).is(Blocks.OAK_SHELF), "It was undone");
+            level.setBlockAndUpdate(helper.absolutePos(from.above()), Blocks.AIR.defaultBlockState());
+            request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+            // Out of a chunk which is too heavy already
+            heavy(level, helper.absolutePos(from.above()));
+            request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+            for (BlockPos pos : List.of(from, from.above(), to))
+                level.setBlockAndUpdate(helper.absolutePos(pos), Blocks.AIR.defaultBlockState());
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
     }
 
     // --- The disk

@@ -109,6 +109,8 @@
   "cromlech.refusal.other_game_version": "This was done with another version of the game: it cannot be undone any more",
   "cromlech.refusal.cannot_read": "This change cannot be read any more: see the log of the server",
   "cromlech.refusal.cannot_save": "The disk refuses the history: nothing changed",
+  "cromlech.refusal.unreadable": "What %s holds at %s cannot be saved and read back: nothing changed. Take it out, or leave it out of the selection",
+  "cromlech.refusal.too_heavy": "Too much text or too many items would come together at %s: the game would throw out whoever comes near. Nothing changed",
   "cromlech.refusal.failed": "It failed and everything was put back: see the log of the server",
   "cromlech.refusal.defect": "Cromlech has a defect here and did nothing: see the log of the server",
   "cromlech.refusal.recovering": "A change cut by a crash is being finished: try again in a moment",
