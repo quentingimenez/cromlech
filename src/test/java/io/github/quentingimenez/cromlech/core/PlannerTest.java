@@ -67,6 +67,8 @@ class PlannerTest {
         ground.set(at(1), STONE);
         assertEquals(Set.of(at(0), at(2)), plan(Set.of(at(0), at(1)), EAST, false).changes().keySet());
         assertTrue(plan(Set.of(at(0), at(1)), Motion.NONE, false).changes().isEmpty());
+        ground.set(at(1), CHEST);
+        assertTrue(plan(Set.of(at(0), at(1)), Motion.NONE, false).changes().isEmpty());
     }
 
     @Test
@@ -153,14 +155,71 @@ class PlannerTest {
     void whatChangedSinceIsTold() {
         ground.set(at(0), CHEST);
         ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
-        assertEquals(List.of(), done.outdated(Piece.PALETTE, ground::get));
-        // What a chest holds is not a change: a furnace burns all the time
-        ground.set(at(0), new Piece("chest", 0, "nothing"));
-        assertEquals(List.of(), done.outdated(Piece.PALETTE, ground::get));
+        ground.apply(done);
+        assertEquals(List.of(), done.changedSince(Piece.PALETTE, ground::get));
+        // What a chest holds is not a change, and a door may be opened
+        ground.set(at(1), new Piece("chest", 1, "nothing"));
+        assertEquals(List.of(), done.changedSince(Piece.PALETTE, ground::get));
         ground.set(at(1), STONE);
-        assertEquals(List.of(at(1)), done.outdated(Piece.PALETTE, ground::get));
-        ground.set(at(0), new Piece("chest", 1, "3 diamonds"));
-        assertEquals(Set.of(at(0), at(1)), new HashSet<>(done.outdated(Piece.PALETTE, ground::get)));
+        assertEquals(List.of(at(1)), done.changedSince(Piece.PALETTE, ground::get));
+        ground.set(at(0), STONE);
+        assertEquals(Set.of(at(0), at(1)), new HashSet<>(done.changedSince(Piece.PALETTE, ground::get)));
+    }
+
+    @Test
+    void onlyWhatIsCoveredLosesItsItems() {
+        Piece barrel = new Piece("barrel", 0, "10 apples");
+        ground.set(at(0), CHEST);
+        ground.set(at(1), barrel);
+        // The barrel goes with the chest
+        assertEquals(List.of(), plan(Set.of(at(0), at(1)), EAST, false).lost(Piece.PALETTE));
+        assertEquals(List.of(at(1)), plan(Set.of(at(0)), EAST, false).lost(Piece.PALETTE));
+        assertEquals(List.of(at(1)), plan(Set.of(at(0)), EAST, true).lost(Piece.PALETTE));
+        ground.set(at(1), new Piece("barrel", 0, ""));
+        assertEquals(List.of(), plan(Set.of(at(0)), EAST, false).lost(Piece.PALETTE));
+    }
+
+    @Test
+    void whatIsAddedRemovedAndReplacedIsCounted() {
+        ground.set(at(0), PLANKS);
+        ground.set(at(1), PLANKS);
+        ground.set(at(2), CHEST);
+        ground.set(at(3), STONE);
+        ChangeSet<Piece> changes = plan(Set.of(at(0), at(1), at(2)), Motion.NONE.moved(new Cell(2, 0, 0)), false);
+        assertEquals(2, changes.count(Kind.REMOVED, Piece.PALETTE));
+        assertEquals(2, changes.count(Kind.REPLACED, Piece.PALETTE));
+        assertEquals(1, changes.count(Kind.ADDED, Piece.PALETTE));
+    }
+
+    /** Two chests which hold the same: the one which moved over the other must not come back twice. */
+    @Test
+    void aChestOnOneLikeItIsAMove() {
+        ground.set(at(0), CHEST);
+        ground.set(at(1), CHEST);
+        ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
+        ground.apply(done);
+        ground.set(at(1), new Piece("chest", 0, "nothing left"));
+        ground.apply(done.undone(Piece.PALETTE, ground::get));
+        assertEquals(Map.of(at(0), new Piece("chest", 0, "nothing left"), at(1), CHEST), ground.copy());
+    }
+
+    @Test
+    void theSameBlocksAreAlike() {
+        ground.set(at(0), CHEST);
+        ChangeSet<Piece> changes = plan(Set.of(at(0)), EAST, false);
+        ground.set(at(0), new Piece("chest", 2, "1 diamond"));
+        assertTrue(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE));
+        // Another block there, another one covered, and one more
+        ground.set(at(0), STONE);
+        assertFalse(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE));
+        ground.set(at(0), CHEST);
+        ground.set(at(1), STONE);
+        assertFalse(changes.isLike(plan(Set.of(at(0)), EAST, false), Piece.PALETTE));
+        ground.set(at(1), Piece.AIR);
+        ground.set(at(5), STONE);
+        ChangeSet<Piece> more = plan(Set.of(at(0), at(5)), EAST, false);
+        assertFalse(changes.isLike(more, Piece.PALETTE));
+        assertFalse(more.isLike(changes, Piece.PALETTE));
     }
 
     @Property
@@ -195,7 +254,8 @@ class PlannerTest {
         for (Cell cell : done.changes().keySet())
             assertTrue(selected.contains(cell)
                     || selected.stream().anyMatch(from -> motion.apply(from, Cell.ZERO).equals(cell)));
-        done.changes().forEach((cell, change) -> assertFalse(change.before().equals(change.after())));
+        done.changes().forEach((cell, change) -> assertFalse(
+                change.before().equals(change.after()) && !Piece.PALETTE.holdsItems(change.after())));
     }
 
     @Property

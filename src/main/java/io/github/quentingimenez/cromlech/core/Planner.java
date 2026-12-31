@@ -36,7 +36,13 @@ public final class Planner {
                             ? new Change<>(world.apply(target), palette.emptied(block), null)
                             : new Change<>(world.apply(target), block, palette.isAir(block) ? null : cell));
         }
-        changes.values().removeIf(change -> change.before().equals(change.after()));
+        changes.entrySet().removeIf(entry -> {
+            Change<B> change = entry.getValue();
+            // A chest which covers one like it has moved all the same: its items have to come back from there
+            boolean isAnotherChest = change.from() != null && !change.from().equals(entry.getKey())
+                    && palette.holdsItems(change.after());
+            return change.before().equals(change.after()) && !isAnotherChest;
+        });
         return new ChangeSet<>(changes);
     }
 

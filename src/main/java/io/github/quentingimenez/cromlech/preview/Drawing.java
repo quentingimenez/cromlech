@@ -11,6 +11,7 @@ import eu.pb4.polymer.virtualentity.api.elements.TextDisplayElement;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Halo;
 import io.github.quentingimenez.cromlech.core.Segment;
+import io.github.quentingimenez.cromlech.core.Spot;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
@@ -106,7 +107,7 @@ final class Drawing {
         this.add(panel, strip.corner().x(), strip.corner().y(), strip.corner().z());
     }
 
-    private static Vector3f vector(Halo.Spot spot) {
+    private static Vector3f vector(Spot spot) {
         return new Vector3f((float) spot.x(), (float) spot.y(), (float) spot.z());
     }
 

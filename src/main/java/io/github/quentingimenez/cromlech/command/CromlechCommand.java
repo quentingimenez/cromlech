@@ -14,6 +14,11 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.apply.Entry;
+import io.github.quentingimenez.cromlech.apply.Order;
+import io.github.quentingimenez.cromlech.apply.Report;
+import io.github.quentingimenez.cromlech.apply.Works;
+import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Refusal;
@@ -26,10 +31,17 @@ import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.tool.Wand;
 import io.github.quentingimenez.cromlech.util.CromlechPermission;
+import io.github.quentingimenez.cromlech.world.Content;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 import java.util.stream.Stream;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.arguments.IntegerArgument;
@@ -40,7 +52,10 @@ import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.item.DyeColor;
@@ -48,6 +63,7 @@ import net.minecraft.world.item.DyeColor;
 /** Everything under /cromlech. Looking needs no permission: a guest only finds the projects shown to them. */
 public final class CromlechCommand {
     private static final int FURTHEST_MOVE = 30_000_000;
+    private static final int LONGEST_HISTORY = 10;
 
     private CromlechCommand() {
     }
@@ -71,6 +87,7 @@ public final class CromlechCommand {
         addSelection(root);
         addMotion(root);
         addLooks(root);
+        addWorks(root);
         dispatcher.register(root);
     }
 
@@ -303,6 +320,106 @@ public final class CromlechCommand {
         }));
     }
 
+    private static void addWorks(LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.then(literal("report").executes(run((workshop, player, context) -> {
+            Order order = workshop.works().look(player);
+            tell(player, order.report());
+            order.check();
+            return text("report.end");
+        })));
+        root.then(literal("apply").requires(CromlechPermission.APPLY.toRequirement()).executes(run((workshop, player,
+                context) -> answer(player, workshop.works().request(player, Order.Kind.APPLY, null)))));
+        root.then(numbered("undo", Order.Kind.UNDO)).then(numbered("redo", Order.Kind.REDO));
+        root.then(literal("confirm").requires(CromlechPermission.APPLY.toRequirement())
+                .executes(run((workshop, player, context) -> answer(player, workshop.works().confirm(player)))));
+        root.then(literal("cancel").requires(CromlechPermission.APPLY.toRequirement())
+                .executes(run((workshop, player, context) -> {
+                    if (!workshop.works().cancel(player))
+                        throw new Refusal("nothing_to_cancel");
+                    return text("work.cancelled");
+                })));
+        root.then(literal("history").requires(CromlechPermission.APPLY.toRequirement())
+                .executes(run((workshop, player, context) -> history(workshop, player))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> numbered(String name, Order.Kind kind) {
+        return literal(name).requires(CromlechPermission.APPLY.toRequirement())
+                .executes(run(
+                        (workshop, player, context) -> answer(player, workshop.works().request(player, kind, null))))
+                .then(argument("number", IntegerArgument.integer(1)).executes(run((workshop, player, context) -> answer(
+                        player,
+                        workshop.works().request(player, kind, IntegerArgument.getInteger(context, "number"))))));
+    }
+
+    private static Component answer(ServerPlayer player, Works.Answer answer) {
+        String name = answer.order().before().name();
+        return switch (answer.outcome()) {
+            case ASKED -> {
+                tell(player, answer.order().report());
+                yield text("work.confirm").append(" ").append(button(text("work.yes"), "/cromlech confirm")).append(" ")
+                        .append(button(text("work.no"), "/cromlech cancel"));
+            }
+            case WAITING -> text("work.waiting").append(" ").append(button(text("work.no"), "/cromlech cancel"));
+            case DONE -> switch (answer.order().kind()) {
+                case APPLY -> text("work.applied", name).append(" ")
+                        .append(button(text("work.undo"), "/cromlech undo " + answer.order().number()));
+                case UNDO -> text("work.undone", name).append(" ")
+                        .append(button(text("work.redo"), "/cromlech redo " + answer.order().number()));
+                case REDO -> text("work.redone", name).append(" ")
+                        .append(button(text("work.undo"), "/cromlech undo " + answer.order().number()));
+            };
+        };
+    }
+
+    private static Component button(MutableComponent label, String command) {
+        return Component.literal("[").append(label).append("]").withStyle(
+                style -> style.withColor(ChatFormatting.AQUA).withClickEvent(new ClickEvent.RunCommand(command))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.literal(command))));
+    }
+
+    /** Only what there is: a short report is read. */
+    private static void tell(ServerPlayer player, Report report) {
+        player.sendSystemMessage(text("report.blocks", report.added(), report.removed(), report.replaced()));
+        if (report.decorations() > 0)
+            player.sendSystemMessage(text("report.decorations", report.decorations()));
+        if (report.beds() > 0)
+            player.sendSystemMessage(text("report.beds"));
+        if (report.portals() > 0)
+            player.sendSystemMessage(text("report.portals"));
+        if (report.creatures() > 0)
+            player.sendSystemMessage(text("report.creatures", report.creatures()));
+        warn(player, report.lost(), where -> text("report.lost", report.lost().size(), where));
+        warn(player, report.loose(), where -> text("report.loose", report.loose().size(), where));
+        warn(player, report.changedSince(), where -> text("report.changed_since", report.changedSince().size(), where));
+    }
+
+    private static void warn(ServerPlayer player, List<Cell> cells, Function<String, MutableComponent> message) {
+        if (!cells.isEmpty())
+            player.sendSystemMessage(
+                    message.apply(Content.pos(cells.getFirst()).toShortString()).withStyle(ChatFormatting.GOLD));
+    }
+
+    private static Component history(Workshop workshop, ServerPlayer player) throws Refusal {
+        Actor actor = Actor.of(player);
+        List<Entry> entries = workshop.works().history().all().stream()
+                .filter(entry -> actor.canManage() || entry.owner().equals(player.getUUID()))
+                .sorted(Comparator.comparingInt(Entry::step).reversed()).limit(LONGEST_HISTORY).toList();
+        if (entries.isEmpty())
+            throw new Refusal("nothing_to_undo");
+        for (Entry entry : entries) {
+            String when = LocalDateTime.ofInstant(Instant.ofEpochMilli(entry.time()), ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+            MutableComponent line = entry.isUndone()
+                    ? text("history.undone", entry.number(), entry.before().name(), entry.ownerName(), when)
+                    : text("history.applied", entry.number(), entry.before().name(), entry.ownerName(), when);
+            player.sendSystemMessage(line.append(" ")
+                    .append(entry.isUndone()
+                            ? button(text("work.redo"), "/cromlech redo " + entry.number())
+                            : button(text("work.undo"), "/cromlech undo " + entry.number())));
+        }
+        return text("history.count", entries.size());
+    }
+
     // --- Shared by all
 
     private static LiteralArgumentBuilder<CommandSourceStack> edits(String name, String message, EditOf edit) {
@@ -318,7 +435,7 @@ public final class CromlechCommand {
         return workshop.edit(actor, workshop.current(actor).name(), edit);
     }
 
-    static Component text(String key, Object... details) {
+    static MutableComponent text(String key, Object... details) {
         return Component.translatable("cromlech." + key, details);
     }
 

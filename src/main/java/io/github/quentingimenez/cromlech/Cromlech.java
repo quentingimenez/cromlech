@@ -11,6 +11,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.resources.Identifier;
@@ -36,8 +37,10 @@ public class Cromlech implements ModInitializer {
                 .register((old, player, isAlive) -> Workshop.of(player.level().getServer()).arrive(player));
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL
                 .register((player, from, to) -> Workshop.of(to.getServer()).arrive(player));
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> Workshop.of(server).works().close());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             server.getPlayerList().getPlayers().forEach(Carrying::tick);
+            Workshop.of(server).works().tick();
             if (server.getTickCount() % TICKS_PER_SECOND == 0)
                 Workshop.of(server).tick();
         });

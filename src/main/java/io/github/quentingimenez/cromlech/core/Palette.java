@@ -15,6 +15,9 @@ public interface Palette<B> {
     /** Whether both look the same: what they hold does not matter. */
     boolean matches(B one, B other);
 
+    /** Something would be lost with the block. */
+    boolean holdsItems(B block);
+
     /** The block without what it holds. */
     B emptied(B block);
 

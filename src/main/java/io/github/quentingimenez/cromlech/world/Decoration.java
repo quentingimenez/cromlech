@@ -1,0 +1,157 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.world;
+
+import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.core.Spot;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.TagKey;
+import net.minecraft.util.ProblemReporter;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityProcessor;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntitySpawnRequest;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+/**
+ * A painting, an item frame or an armor stand which goes along with the building: all it is, and the part of it which
+ * tells where it is, before and after.
+ */
+public record Decoration(UUID id, CompoundTag data, CompoundTag before, CompoundTag after) {
+    public static final Codec<Decoration> CODEC = RecordCodecBuilder
+            .create(instance -> instance
+                    .group(UUIDUtil.CODEC.fieldOf("id").forGetter(Decoration::id),
+                            CompoundTag.CODEC.fieldOf("data").forGetter(Decoration::data),
+                            CompoundTag.CODEC.fieldOf("before").forGetter(Decoration::before),
+                            CompoundTag.CODEC.fieldOf("after").forGetter(Decoration::after))
+                    .apply(instance, Decoration::new));
+    private static final TagKey<EntityType<?>> MOVES_ALONG = TagKey.create(Registries.ENTITY_TYPE,
+            Cromlech.id("moves_along"));
+    /** Where an entity is and where it looks. The two last ones are of item frames and of paintings. */
+    private static final List<String> PLACE = List.of("Pos", "Rotation", "block_pos", "Facing", "facing");
+
+    /** Those of the chosen blocks: on one of them, or in the rooms. */
+    public static List<Entity> find(ServerLevel level, Set<Cell> chosen) {
+        if (chosen.isEmpty())
+            return List.of();
+        return level.getEntities((Entity) null, Content.box(chosen).inflate(2), entity -> entity.is(MOVES_ALONG)
+                && !entity.isPassenger() && !entity.isVehicle() && isOn(entity, chosen));
+    }
+
+    private static boolean isOn(Entity entity, Set<Cell> chosen) {
+        // What hangs goes with its wall, whichever side the selection stops at
+        if (entity instanceof HangingEntity hanging)
+            return chosen.contains(Content.cell(hanging.getPos().relative(hanging.getDirection().getOpposite())));
+        BlockPos pos = entity.blockPosition();
+        return chosen.contains(Content.cell(pos)) || chosen.contains(Content.cell(pos.below()));
+    }
+
+    public static List<Decoration> moved(ServerLevel level, List<Entity> entities, Cell pivot, Motion motion) {
+        List<Decoration> decorations = new ArrayList<>();
+        for (Entity entity : entities) {
+            CompoundTag data = save(entity);
+            Entity moved = data == null ? null : create(level, data);
+            if (moved == null)
+                continue;
+            move(moved, pivot, motion);
+            decorations.add(new Decoration(entity.getUUID(), data, place(data), place(save(moved))));
+        }
+        return decorations;
+    }
+
+    private static void move(Entity entity, Cell pivot, Motion motion) {
+        Vec3 middle = entity instanceof HangingEntity ? entity.getBoundingBox().getCenter() : entity.position();
+        Spot target = motion.apply(new Spot(middle.x, middle.y, middle.z), pivot);
+        entity.setYRot(entity.mirror(WorldPalette.mirror(motion)));
+        entity.setYRot(entity.rotate(WorldPalette.rotation(motion)));
+        if (entity instanceof HangingEntity hanging) {
+            Vec3 at = Vec3.atCenterOf(Content.pos(motion.apply(Content.cell(hanging.getPos()), pivot)));
+            hanging.setPos(at);
+            // A wide painting in a mirror is not on the same side of its place any more
+            Vec3 now = hanging.getBoundingBox().getCenter();
+            hanging.setPos(at.add(Math.rint(target.x() - now.x), Math.rint(target.y() - now.y),
+                    Math.rint(target.z() - now.z)));
+        } else
+            entity.setPos(target.x(), target.y(), target.z());
+    }
+
+    private static @Nullable CompoundTag save(Entity entity) {
+        TagValueOutput output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, entity.registryAccess());
+        return entity.save(output) ? output.buildResult() : null;
+    }
+
+    private static @Nullable Entity create(ServerLevel level, CompoundTag data) {
+        return EntityType.loadEntityRecursive(data, level, new EntitySpawnRequest(EntitySpawnReason.LOAD, false),
+                EntityProcessor.NOP);
+    }
+
+    private static CompoundTag place(CompoundTag data) {
+        CompoundTag place = new CompoundTag();
+        for (String key : PLACE) {
+            Tag value = data.get(key);
+            if (value != null)
+                place.put(key, value.copy());
+        }
+        return place;
+    }
+
+    public Decoration undone() {
+        return new Decoration(id, data, after, before);
+    }
+
+    /** Takes it out of the world and gives it as it is now, or nothing when it is gone. */
+    public @Nullable Decoration take(ServerLevel level) {
+        Entity entity = level.getEntity(id);
+        CompoundTag now = entity == null ? null : save(entity);
+        if (now == null)
+            return null;
+        entity.discard();
+        return new Decoration(id, now, before, after);
+    }
+
+    /** Puts it where it goes. */
+    public void put(ServerLevel level) {
+        this.add(level, after);
+    }
+
+    /** Puts it where it was. */
+    public void putBack(ServerLevel level) {
+        this.add(level, before);
+    }
+
+    private void add(ServerLevel level, CompoundTag place) {
+        Entity entity = create(level, data.copy().merge(place));
+        if (entity != null)
+            level.addFreshEntity(entity);
+    }
+
+    /** After a crash: puts it where it goes, unless it is there already. */
+    public void recover(ServerLevel level) {
+        Entity entity = level.getEntity(id);
+        if (entity != null) {
+            CompoundTag now = save(entity);
+            if (now != null && place(now).equals(after))
+                return;
+            entity.discard();
+        }
+        this.put(level);
+    }
+}

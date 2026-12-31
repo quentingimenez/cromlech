@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.world;
 
 import io.github.quentingimenez.cromlech.core.Cell;
+import java.util.Collection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
@@ -11,6 +12,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 
 /** A block and all it holds: the items of a chest, the text of a sign. It does not know its place. */
@@ -26,6 +28,11 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
 
     public static Cell cell(BlockPos pos) {
         return new Cell(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    /** Around all of them. */
+    public static AABB box(Collection<Cell> cells) {
+        return cells.stream().map(cell -> new AABB(pos(cell))).reduce(AABB::minmax).orElseThrow();
     }
 
     public static Content read(ServerLevel level, BlockPos pos) {

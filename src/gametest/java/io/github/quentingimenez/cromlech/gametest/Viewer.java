@@ -60,12 +60,12 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3fc;
 
 /** A player whose game is only what it was told: it shows what they really see. */
-final class Viewer {
+public final class Viewer {
     private static final int FIRST_HOTBAR_SLOT = 36;
     private static int count = 0;
 
-    final ServerPlayer player;
-    final GameTestHelper helper;
+    public final ServerPlayer player;
+    public final GameTestHelper helper;
     private final Connection connection;
     /** The blocks this game was told about, which are not always the real ones. */
     private final Map<BlockPos, BlockState> blocks = new HashMap<>();
@@ -100,7 +100,7 @@ final class Viewer {
     }
 
     /** Goes there, and tells the server like a real game does. */
-    void standAt(Vec3 place) {
+    public void standAt(Vec3 place) {
         this.forgetPackets();
         player.teleportTo(level(), place.x, place.y, place.z, EnumSet.noneOf(Relative.class), 0, 0, true);
         for (Packet<?> packet : List.copyOf(packets))
@@ -110,38 +110,38 @@ final class Viewer {
     }
 
     /** Somebody who builds: an operator who flies. */
-    static Viewer builder(GameTestHelper helper) {
+    public static Viewer builder(GameTestHelper helper) {
         Viewer viewer = new Viewer(helper, GameType.CREATIVE);
         viewer.op();
         return viewer;
     }
 
-    static Viewer visitor(GameTestHelper helper, GameType mode) {
+    public static Viewer visitor(GameTestHelper helper, GameType mode) {
         return new Viewer(helper, mode);
     }
 
     /** Closes the game, like after a lost connection. */
-    void disconnect() {
+    public void disconnect() {
         connection.disconnect(new DisconnectionDetails(Component.literal("Closed")));
         connection.handleDisconnection();
     }
 
     /** The same player, in a game which knows nothing yet. */
-    Viewer comeBack() {
+    public Viewer comeBack() {
         return new Viewer(helper, GameType.CREATIVE, player.getGameProfile());
     }
 
-    void op() {
+    public void op() {
         helper.getLevel().getServer().getPlayerList().op(player.nameAndId(),
                 Optional.of(LevelBasedPermissionSet.GAMEMASTER), Optional.empty());
     }
 
-    void deop() {
+    public void deop() {
         helper.getLevel().getServer().getPlayerList().deop(player.nameAndId());
     }
 
     /** Ends the test and leaves nothing behind. */
-    static void leave(Viewer... viewers) {
+    public static void leave(Viewer... viewers) {
         for (Viewer viewer : viewers) {
             Workshop workshop = viewer.workshop();
             for (Project project : List.copyOf(workshop.store().all()))
@@ -175,35 +175,35 @@ final class Viewer {
         contents.remove(pos);
     }
 
-    void forgetPackets() {
+    public void forgetPackets() {
         packets.clear();
     }
 
-    List<Packet<?>> packets() {
+    public List<Packet<?>> packets() {
         return packets;
     }
 
     /** The block this player sees there. */
-    BlockState sees(BlockPos relative) {
+    public BlockState sees(BlockPos relative) {
         BlockPos pos = helper.absolutePos(relative);
         return blocks.getOrDefault(pos, helper.getLevel().getBlockState(pos));
     }
 
     @Nullable
-    CompoundTag seesInside(BlockPos relative) {
+    public CompoundTag seesInside(BlockPos relative) {
         return contents.get(helper.absolutePos(relative));
     }
 
-    ItemStack seesInSlot(int slot) {
+    public ItemStack seesInSlot(int slot) {
         return hotbar.getOrDefault(slot, player.getInventory().getItem(slot));
     }
 
-    boolean wasToldAbout(BlockPos relative) {
+    public boolean wasToldAbout(BlockPos relative) {
         return blocks.containsKey(helper.absolutePos(relative));
     }
 
     /** The blocks used to draw what was sent since the packets were forgotten. */
-    Set<BlockState> drawnWith() {
+    public Set<BlockState> drawnWith() {
         Set<BlockState> states = new HashSet<>();
         for (Packet<?> packet : packets)
             if (packet instanceof ClientboundSetEntityDataPacket data)
@@ -213,7 +213,7 @@ final class Viewer {
     }
 
     /** How many panels of a color were shown since the packets were forgotten, whatever their opacity. */
-    long countPanels(int color) {
+    public long countPanels(int color) {
         return packets.stream().filter(ClientboundSetEntityDataPacket.class::isInstance)
                 .flatMap(packet -> ((ClientboundSetEntityDataPacket) packet).packedItems().stream())
                 .filter(item -> item.id() == DisplayEntityData.Text.BACKGROUND.id()
@@ -222,7 +222,7 @@ final class Viewer {
     }
 
     /** How thick the lines made of a block are. */
-    Set<Float> thicknessOf(Block block) {
+    public Set<Float> thicknessOf(Block block) {
         Set<Float> found = new HashSet<>();
         for (Packet<?> packet : packets) {
             if (packet instanceof ClientboundSetEntityDataPacket data
@@ -235,7 +235,7 @@ final class Viewer {
     }
 
     /** The names of the texts told since the packets were forgotten. */
-    List<String> told() {
+    public List<String> told() {
         List<String> keys = new ArrayList<>();
         for (Packet<?> packet : packets)
             if (packet instanceof ClientboundSystemChatPacket chat)
@@ -246,20 +246,20 @@ final class Viewer {
         return keys;
     }
 
-    Workshop workshop() {
+    public Workshop workshop() {
         return Workshop.of(helper.getLevel().getServer());
     }
 
-    Actor actor() {
+    public Actor actor() {
         return Actor.of(player);
     }
 
-    ServerLevel level() {
+    public ServerLevel level() {
         return helper.getLevel();
     }
 
     /** Types a command, and gives the texts it answers. */
-    List<String> types(String command) {
+    public List<String> types(String command) {
         this.forgetPackets();
         level().getServer().getCommands().performPrefixedCommand(player.createCommandSourceStack(), command);
         return this.told();
@@ -267,11 +267,11 @@ final class Viewer {
 
     /** Something which must not be refused. */
     @FunctionalInterface
-    interface Allowed<T> {
+    public interface Allowed<T> {
         T run() throws Refusal;
     }
 
-    <T> T can(Allowed<T> action) {
+    public <T> T can(Allowed<T> action) {
         try {
             return action.run();
         } catch (Refusal refusal) {
@@ -280,7 +280,7 @@ final class Viewer {
     }
 
     /** Checks the reason of a refusal. */
-    void cannot(String key, Allowed<?> action) {
+    public void cannot(String key, Allowed<?> action) {
         try {
             action.run();
         } catch (Refusal refusal) {
@@ -291,18 +291,18 @@ final class Viewer {
     }
 
     /** A new project between two points. */
-    Project box(BlockPos one, BlockPos other) {
+    public Project box(BlockPos one, BlockPos other) {
         Project project = this.can(() -> this.workshop().create(this.actor(), null, level().dimension()));
         this.edit(Edit.addPoint(helper.absolutePos(one), level().dimension()));
         this.edit(Edit.addPoint(helper.absolutePos(other), level().dimension()));
         return project;
     }
 
-    Project edit(Edit edit) {
+    public Project edit(Edit edit) {
         return this.can(() -> this.workshop().edit(this.actor(), this.workshop().current(this.actor()).name(), edit));
     }
 
-    void withProject(Consumer<Project> check) {
+    public void withProject(Consumer<Project> check) {
         check.accept(this.can(() -> this.workshop().current(this.actor())));
     }
 }

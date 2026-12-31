@@ -4,6 +4,8 @@
   "package": "io.github.quentingimenez.cromlech.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "EntityStorageAccessor",
+    "PersistentEntitySectionManagerAccessor",
     "ServerCommonPacketListenerImplMixin",
     "ServerGamePacketListenerImplMixin"
   ],
