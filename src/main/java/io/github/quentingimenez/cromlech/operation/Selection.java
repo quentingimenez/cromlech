@@ -25,7 +25,6 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** The blocks a project chooses in the world as it is now. */
 public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cells) {
-    static final String NOT_LOADED = "not_loaded";
     /** The blocks next to the chosen ones tell which air is a room. */
     private static final int NEXT = 1;
 
@@ -74,7 +73,7 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
     public static void checkChunks(Set<ChunkPos> chunks, ServerLevel level) throws Refusal {
         for (ChunkPos chunk : chunks)
             if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null)
-                throw new Refusal(NOT_LOADED);
+                throw new NotLoaded(chunk);
     }
 
     private static Set<Column> columns(Project project, int largestVolume) throws Refusal {
