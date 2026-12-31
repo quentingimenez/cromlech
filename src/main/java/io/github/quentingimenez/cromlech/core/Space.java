@@ -5,7 +5,7 @@ package io.github.quentingimenez.cromlech.core;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -19,12 +19,13 @@ public final class Space {
         }
     }
 
-    private final Map<Column, List<Layers>> columns = new HashMap<>();
+    /** In the order they came: what is read is what was written. */
+    private final Map<Column, List<Layers>> columns = new LinkedHashMap<>();
 
     /** Each place on its own: between two of them, one above the other, nobody is in the way. */
     public Space(List<? extends Collection<Cell>> places) {
         for (Collection<Cell> place : places) {
-            Map<Column, Layers> layers = new HashMap<>();
+            Map<Column, Layers> layers = new LinkedHashMap<>();
             for (Cell cell : place)
                 layers.merge(cell.column(), new Layers(cell.y(), cell.y()), Layers::and);
             layers.forEach(this::add);

@@ -27,6 +27,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.SegmentableBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -34,6 +35,7 @@ import net.minecraft.world.level.block.entity.JukeboxBlockEntity;
 import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 import net.minecraft.world.level.storage.loot.BuiltInLootTables;
 import net.minecraft.world.phys.AABB;
@@ -97,14 +99,17 @@ public class WorldGameTest {
         Map<Block, String> wanted = new LinkedHashMap<>();
         for (Block block : List.of(Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.PODZOL, Blocks.STONE, Blocks.DEEPSLATE,
                 Blocks.SAND, Blocks.RED_SAND, Blocks.GRAVEL, Blocks.CLAY, Blocks.SNOW_BLOCK, Blocks.TERRACOTTA,
-                Blocks.NETHERRACK, Blocks.CRIMSON_NYLIUM, Blocks.END_STONE))
+                Blocks.NETHERRACK, Blocks.CRIMSON_NYLIUM, Blocks.END_STONE, Blocks.PACKED_ICE))
             wanted.put(block, "natural");
         wanted.put(Blocks.DIRT_PATH, "worked");
         wanted.put(Blocks.FARMLAND, "worked");
-        for (Block block : List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.WATER, Blocks.SHORT_GRASS, Blocks.SNOW))
+        for (Block block : List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.WATER, Blocks.SHORT_GRASS, Blocks.SNOW,
+                Blocks.POPPY, Blocks.SUNFLOWER, Blocks.BROWN_MUSHROOM))
             wanted.put(block, "open");
         for (Block block : List.of(Blocks.OAK_PLANKS, Blocks.COBBLESTONE, Blocks.STONE_BRICKS, Blocks.OAK_LOG,
-                Blocks.GLASS, Blocks.BEDROCK))
+                Blocks.GLASS, Blocks.BEDROCK, Blocks.SUSPICIOUS_SAND, Blocks.SUSPICIOUS_GRAVEL, Blocks.ICE,
+                Blocks.PACKED_ICE_BRICKS, Blocks.CHISELED_PACKED_ICE, Blocks.DYED_TERRACOTTA.cyan(), Blocks.OAK_LEAVES,
+                Blocks.CHEST))
             wanted.put(block, "");
         wanted.forEach((block, kind) -> {
             Content content = new Content(block.defaultBlockState(), null);
@@ -112,6 +117,60 @@ public class WorldGameTest {
                     + (palette.isOpen(content) ? "open" : "");
             helper.assertTrue(is.equals(kind), block + " is " + is);
         });
+        for (Block block : List.of(Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DIRT_PATH, Blocks.ICE))
+            helper.assertTrue(palette.holds(new Content(block.defaultBlockState(), null)), block + " holds nothing");
+        for (Block block : List.of(Blocks.OAK_LEAVES, Blocks.OAK_LOG, Blocks.POPPY, Blocks.TORCH, Blocks.WATER))
+            helper.assertFalse(palette.holds(new Content(block.defaultBlockState(), null)), block + " holds ground");
+        BlockState water = Blocks.WATER.defaultBlockState();
+        helper.assertTrue(palette.isLiquid(new Content(water, null)), "Water is not a liquid");
+        for (BlockState state : List.of(water.setValue(LiquidBlock.LEVEL, 3), Blocks.STONE.defaultBlockState(),
+                Blocks.OAK_FENCE.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true)))
+            helper.assertFalse(palette.isLiquid(new Content(state, null)), state + " would fill a lake");
+        for (Block block : List.of(Blocks.CRIMSON_NYLIUM, Blocks.WARPED_NYLIUM))
+            helper.assertTrue(
+                    palette.isSameBlock(new Content(block.defaultBlockState(), null),
+                            new Content(Blocks.NETHERRACK.defaultBlockState(), null)),
+                    block + " turns into netherrack alone");
+        helper.assertFalse(palette.isSameBlock(new Content(Blocks.DIRT.defaultBlockState(), null),
+                new Content(Blocks.NETHERRACK.defaultBlockState(), null)), "Dirt never turns into netherrack");
+        helper.succeed();
+    }
+
+    /** Ground is put many times: whatever is hidden in the first one would exist as often. */
+    @GameTest
+    public void groundHidesNothing(GameTestHelper helper) {
+        WorldPalette palette = new WorldPalette(helper.getLevel());
+        helper.setBlock(ONE, Blocks.SUSPICIOUS_GRAVEL);
+        Content gravel = Content.read(helper.getLevel(), helper.absolutePos(ONE));
+        helper.assertTrue(gravel.data() != null, "It hides nothing by itself");
+        helper.assertTrue(palette.bare(gravel).data() == null, "Still there: " + palette.bare(gravel));
+        helper.succeed();
+    }
+
+    /** Whatever tells left from right tells the other one in a mirror, also when it looks the same. */
+    @GameTest
+    public void leftAndRightSwapInAMirror(GameTestHelper helper) {
+        WorldPalette palette = new WorldPalette(helper.getLevel());
+        Map<Block, String> wrong = new LinkedHashMap<>();
+        int checked = 0;
+        for (Block block : BuiltInRegistries.BLOCK)
+            for (Property<?> property : block.getStateDefinition().getProperties()) {
+                if (property.getPossibleValues().stream().noneMatch(value -> value.toString().endsWith("left")))
+                    continue;
+                checked++;
+                for (BlockState state : block.getStateDefinition().getPossibleStates()) {
+                    String before = state.getValue(property).toString();
+                    String wanted = before.endsWith("left")
+                            ? before.replace("left", "right")
+                            : before.replace("right", "left");
+                    String after = palette.turned(new Content(state, null), Motion.NONE.mirroredEastWest()).state()
+                            .getValue(property).toString();
+                    if (!after.equals(wanted))
+                        wrong.putIfAbsent(block, state + " gives " + after);
+                }
+            }
+        helper.assertTrue(checked > 100, "Only " + checked + " blocks with a left and a right");
+        helper.assertTrue(wrong.isEmpty(), wrong.size() + " blocks: " + wrong);
         helper.succeed();
     }
 

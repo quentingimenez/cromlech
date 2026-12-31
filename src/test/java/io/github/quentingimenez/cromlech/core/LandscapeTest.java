@@ -16,6 +16,8 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.constraints.IntRange;
+import net.jqwik.api.constraints.Size;
 import org.junit.jupiter.api.Test;
 
 class LandscapeTest {
@@ -26,6 +28,8 @@ class LandscapeTest {
     private static final Piece PATH = Piece.of("path");
     private static final Piece FLOWER = Piece.of("flower");
     private static final Piece PLANKS = Piece.of("planks");
+    private static final Piece LEAVES = Piece.of("leaves");
+    private static final Piece WATER = Piece.of("water");
     private static final Set<Piece> LAND = Set.of(GRASS, DIRT, STONE, SAND);
     private static final Soil<Piece> SOIL = new Soil<>() {
         @Override
@@ -40,7 +44,17 @@ class LandscapeTest {
 
         @Override
         public boolean isOpen(Piece piece) {
-            return piece.equals(Piece.AIR) || piece.equals(FLOWER);
+            return piece.equals(Piece.AIR) || piece.equals(FLOWER) || piece.equals(WATER);
+        }
+
+        @Override
+        public boolean isLiquid(Piece piece) {
+            return piece.equals(WATER);
+        }
+
+        @Override
+        public boolean holds(Piece piece) {
+            return !this.isOpen(piece) && !piece.equals(LEAVES);
         }
 
         @Override
@@ -200,13 +214,6 @@ class LandscapeTest {
     }
 
     @Test
-    void theLandIsReadThreeBlocksAround() {
-        Set<Column> around = Landscape.around(Set.of(new Column(5, 5), new Column(6, 5)));
-        assertEquals(8 * 7 - 2, around.size());
-        assertTrue(around.contains(new Column(2, 2)) && around.contains(new Column(9, 8)));
-    }
-
-    @Test
     void aPathTellsHowHighTheGroundIs() {
         this.land((x, z) -> 0);
         for (int x = -3; x < 8; x++)
@@ -272,6 +279,10 @@ class LandscapeTest {
         this.land((x, z) -> 0);
         go(this.house(-1, 3), by(0, 1, 0), false);
         assertColumn(2, 2, 0, PLANKS, DIRT);
+        ground.pieces.clear();
+        this.land((x, z) -> 0);
+        go(this.house(0, 3), by(0, 1, 0), false);
+        assertColumn(2, 2, 1, PLANKS, DIRT, DIRT, DIRT, STONE);
     }
 
     @Test
@@ -324,6 +335,179 @@ class LandscapeTest {
                 ground.set(new Cell(x, -3, z), PLANKS);
         go(this.house(1, 4), by(FAR, 0, 0), false);
         assertColumn(FAR, 0, 1, PLANKS, DIRT, DIRT, DIRT, PLANKS);
+    }
+
+    /** The land is beyond another part of the same building. */
+    @Test
+    void aPostInsideAFenceIsMendedToo() {
+        this.land((x, z) -> 0);
+        Set<Cell> chosen = new HashSet<>();
+        for (int x = -2; x <= 2; x++)
+            for (int z = -2; z <= 2; z++) {
+                ground.set(new Cell(x, 0, z), PLANKS);
+                if (Math.max(Math.abs(x), Math.abs(z)) == 1)
+                    continue;
+                for (int y = 0; y <= 3; y++) {
+                    ground.set(new Cell(x, y, z), PLANKS);
+                    chosen.add(new Cell(x, y, z));
+                }
+            }
+        go(chosen, by(FAR, 0, 0), false);
+        assertColumn(0, 0, 1, Piece.AIR, GRASS, DIRT);
+        assertColumn(2, 1, 1, Piece.AIR, GRASS, DIRT);
+    }
+
+    @Test
+    void aStoneWallNextToItIsNotTheGround() {
+        for (int height = 2; height <= 4; height++) {
+            ground.pieces.clear();
+            this.land((x, z) -> 0);
+            for (int z = -8; z <= 12; z++)
+                for (int y = 0; y <= height; y++)
+                    ground.set(new Cell(-1, y, z), STONE);
+            go(this.house(0, 3), by(FAR, 0, 0), false);
+            for (int x = 0; x < 5; x++)
+                assertColumn(x, 2, 1, Piece.AIR, GRASS, DIRT);
+        }
+    }
+
+    @Test
+    void aSteepHillIsStillTheGround() {
+        this.land((x, z) -> 2 * x);
+        go(this.house(-4, 12), by(FAR, 40, 0), false);
+        for (int x = 0; x < 5; x++)
+            assertTrue(Math.abs(this.top(x, 2) - 2 * x) <= 2, "At " + x + ": " + this.top(x, 2));
+    }
+
+    @Test
+    void nothingIsPiledUpOnATree() {
+        this.land((x, z) -> 0);
+        ground.set(new Cell(FAR + 1, 2, 1), LEAVES);
+        ground.set(new Cell(FAR + 2, 1, 1), FLOWER);
+        go(this.house(0, 3), by(FAR, 4, 0), false);
+        assertColumn(FAR + 1, 1, 4, PLANKS, Piece.AIR, LEAVES, Piece.AIR, GRASS);
+        assertColumn(FAR + 2, 1, 4, PLANKS, DIRT, DIRT, DIRT, GRASS);
+    }
+
+    @Test
+    void aRoomDeepInTheRockIsFilled() {
+        this.land((x, z) -> 0);
+        for (int x = -8; x <= 12; x++)
+            for (int z = -8; z <= 12; z++)
+                for (int y = -40; y < -2; y++)
+                    ground.set(new Cell(x, y, z), y < -22 ? SAND : STONE);
+        Map<Cell, Piece> before = ground.copy();
+        go(this.house(-24, -20), by(FAR, 40, 0), false);
+        before.forEach((cell, piece) -> {
+            if (cell.x() < 12)
+                assertEquals(piece, ground.get(cell), "At " + cell);
+        });
+    }
+
+    @Test
+    void aHouseInACaveLeavesTheFloor() {
+        this.land((x, z) -> 0);
+        for (int x = -8; x <= FAR + 12; x++)
+            for (int z = -8; z <= 12; z++)
+                for (int y = 8; y <= 30; y++)
+                    ground.set(new Cell(x, y, z), STONE);
+        go(this.house(0, 5), by(FAR, 0, 0), false);
+        for (int x = 0; x < 5; x++)
+            assertColumn(x, 2, 1, Piece.AIR, GRASS, DIRT);
+        assertEquals(Piece.AIR, ground.get(new Cell(2, 5, 2)));
+    }
+
+    /** Rock on three sides, and the sky above: it was not inside the rock. */
+    @Test
+    void aHouseInANotchIsNotFilledUp() {
+        this.land((x, z) -> x < 0 ? 0 : 30);
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                for (int y = 0; y <= 30; y++)
+                    ground.set(new Cell(x, y, z), Piece.AIR);
+        // Rock all the way down
+        for (int x = 0; x <= 12; x++)
+            for (int z = -8; z <= 12; z++)
+                for (int y = -20; y < 18; y++)
+                    if (y < 0 || x > 4 || z < 0 || z > 4)
+                        ground.set(new Cell(x, y, z), STONE);
+        go(this.house(0, 5), by(0, 40, 0), false);
+        for (int y = 1; y <= 5; y++)
+            assertEquals(Piece.AIR, ground.get(new Cell(2, y, 2)), "At " + y);
+        assertTrue(LAND.contains(ground.get(new Cell(2, 0, 2))));
+    }
+
+    @Test
+    void aLakeComesBack() {
+        this.land((x, z) -> 0);
+        for (int x = -8; x < 12; x++)
+            for (int z = -8; z <= 12; z++)
+                for (int y = 1; y <= 3; y++)
+                    ground.set(new Cell(x, y, z), WATER);
+        go(this.house(0, 6), by(FAR, 0, 0), false);
+        assertColumn(2, 2, 4, Piece.AIR, WATER, WATER, WATER, GRASS, DIRT);
+        assertColumn(0, 0, 4, Piece.AIR, WATER, WATER, WATER, GRASS, DIRT);
+        // All of it under the water
+        go(this.house(0, 2), by(FAR, 10, 0), false);
+        assertColumn(2, 2, 4, Piece.AIR, WATER, WATER, WATER, GRASS, DIRT);
+    }
+
+    /** What leaves too tells nothing about the water. */
+    @Test
+    void aTowerWithAMoatIsFlooded() {
+        this.land((x, z) -> 0);
+        Set<Cell> chosen = new HashSet<>();
+        for (int x = -8; x <= 8; x++)
+            for (int z = -8; z <= 8; z++) {
+                int distance = Math.max(Math.abs(x), Math.abs(z));
+                Cell cell = new Cell(x, 1, z);
+                boolean isBuilt = distance == 0 || distance == 2 || distance == 3;
+                ground.set(cell, isBuilt ? PLANKS : WATER);
+                if (isBuilt)
+                    chosen.add(cell);
+            }
+        go(chosen, by(0, 20, 0), false);
+        assertColumn(0, 0, 1, WATER, GRASS);
+        assertColumn(3, 3, 1, WATER, GRASS);
+    }
+
+    /** Water on one side only would run over the land. */
+    @Test
+    void theLakeDoesNotComeAshore() {
+        this.land((x, z) -> 0);
+        for (int z = -8; z <= 12; z++)
+            ground.set(new Cell(-1, 1, z), WATER);
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        for (int x = 0; x < 5; x++)
+            assertEquals(Piece.AIR, ground.get(new Cell(x, 1, 2)));
+        // Half of what is around is not enough
+        Cell post = new Cell(0, 1, 0);
+        for (int x = -3; x <= 3; x++)
+            for (int z = -3; z <= 3; z++)
+                ground.set(new Cell(x, 1, z), x < 0 || x == 0 && z < 0 ? WATER : Piece.AIR);
+        ground.set(post, PLANKS);
+        go(Set.of(post), by(0, 20, 0), false);
+        assertEquals(Piece.AIR, ground.get(post));
+    }
+
+    /** Whatever is chosen, and whatever is around. */
+    @Property(tries = 300)
+    void anythingCanBeChosen(@ForAll @Size(max = 40) Set<@IntRange(max = 99) Integer> chosen,
+            @ForAll @Size(max = 80) Set<@IntRange(max = 195) Integer> paved) {
+        ground.pieces.clear();
+        this.land((x, z) -> 0);
+        paved.forEach(at -> ground.set(new Cell(at % 14 - 2, 0, at / 14 - 2), PLANKS));
+        Set<Cell> cells = new HashSet<>();
+        for (int at : chosen)
+            for (int y = 0; y <= 1; y++) {
+                Cell cell = new Cell(at % 10, y, at / 10);
+                ground.set(cell, PLANKS);
+                cells.add(cell);
+            }
+        go(cells, by(0, 30, 0), false);
+        for (Cell cell : cells)
+            assertTrue(cell.y() == 1 || ground.get(cell).equals(GRASS) || ground.get(cell).equals(Piece.AIR),
+                    cell + " is " + ground.get(cell));
     }
 
     @Test

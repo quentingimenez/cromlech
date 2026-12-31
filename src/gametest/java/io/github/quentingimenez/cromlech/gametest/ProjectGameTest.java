@@ -142,6 +142,38 @@ public class ProjectGameTest {
         helper.succeed();
     }
 
+    /** Reading a far place would load it, and stop the server meanwhile. */
+    @GameTest
+    public void aFarBlockChosenAloneIsNotRead(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(2, 1, 2));
+        Project project = viewer.can(() -> viewer.workshop().current(viewer.actor()));
+        BlockPos far = helper.absolutePos(new BlockPos(1, 1, 1)).south(7000);
+        Project chosen = project.withExceptions(List.of(far), List.of());
+        viewer.cannot("not_loaded", () -> viewer.workshop().plan(chosen));
+        // It would arrive here, and the rest in a place which is loaded too
+        helper.getLevel().getChunk(helper.absolutePos(new BlockPos(1, 1, 1)).north(7000));
+        Motion here = Motion.NONE.moved(new Cell(0, 0, -7000));
+        viewer.cannot("not_loaded", () -> viewer.workshop().plan(chosen.withMotion(here, false)));
+        helper.assertTrue(helper.getLevel().getChunkSource().getChunkNow(far.getX() >> 4, far.getZ() >> 4) == null,
+                "It was loaded");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** A defect of the mod must neither stop the server nor keep a player out of it. */
+    @GameTest
+    public void aDefectIsOnlyARefusal(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(2, 1, 2));
+        Project project = viewer.can(() -> viewer.workshop().current(viewer.actor()));
+        viewer.cannot("defect", () -> viewer.workshop().plan(project.withMotion(null, false)));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     @GameTest
     public void farProjectIsDrawnOnceLoaded(GameTestHelper helper) {
         BlockPos stone = new BlockPos(1, 1, 1);
