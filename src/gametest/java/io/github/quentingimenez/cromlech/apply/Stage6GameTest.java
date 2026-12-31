@@ -25,6 +25,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeverBlock;
+import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -284,5 +285,36 @@ public class Stage6GameTest {
             helper.assertTrue(now.equals(before), now + " and not " + before);
             leave(viewer);
         });
+    }
+
+    /** Only the comparator knows how strong its signal is: nothing tells it again. */
+    @GameTest(environment = APART, maxTicks = 100)
+    public void comparatorsComeBackWithTheirSignal(GameTestHelper helper) {
+        floor(helper);
+        BlockPos lever = new BlockPos(1, 2, 2);
+        BlockPos comparator = new BlockPos(2, 2, 2);
+        put(helper, comparator,
+                Blocks.COMPARATOR.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST));
+        put(helper, lever, lever(AttachFace.FLOOR, Direction.NORTH));
+        pull(helper, lever);
+        Viewer viewer = choose(helper, Edit.move(BY, false));
+        helper.runAfterDelay(10, () -> {
+            helper.assertTrue(signal(helper, comparator) == 15, "No signal before");
+            carryOut(viewer, Order.Kind.APPLY);
+            pull(helper, lever.offset(BY));
+        });
+        helper.runAfterDelay(20, () -> {
+            helper.assertTrue(signal(helper, comparator.offset(BY)) == 0, "Still a signal");
+            carryOut(viewer, Order.Kind.UNDO);
+        });
+        helper.runAfterDelay(30, () -> {
+            helper.assertTrue(helper.getBlockState(comparator).getValue(BlockStateProperties.POWERED), "Off");
+            helper.assertTrue(signal(helper, comparator) == 15, "Its signal is " + signal(helper, comparator));
+            leave(viewer);
+        });
+    }
+
+    private static int signal(GameTestHelper helper, BlockPos comparator) {
+        return helper.getBlockEntity(comparator, ComparatorBlockEntity.class).getOutputSignal();
     }
 }
