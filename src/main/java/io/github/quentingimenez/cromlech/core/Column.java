@@ -9,6 +9,12 @@ public record Column(int x, int z) {
         return new Cell(x, y, z);
     }
 
+    /** As for the cells. */
+    @Override
+    public int hashCode() {
+        return x * 0x9E3779B1 + z * 0xC2B2AE3D;
+    }
+
     public Column plus(int dx, int dz) {
         return new Column(x + dx, z + dz);
     }

@@ -5,16 +5,18 @@ package io.github.quentingimenez.cromlech.core;
 
 import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
+import java.util.stream.IntStream;
 import org.jetbrains.annotations.Nullable;
 
 /** Fills the hole a building leaves like the land around it, and holds the building up where it arrives. */
@@ -25,6 +27,10 @@ public final class Landscape<B> {
     private static final int REACH = 8;
     /** Further from the middle height, it is a cliff or a wall next to the building, not its ground. */
     private static final int STEEPEST = 4;
+    /** Land which is that much higher than the one next to it, and thin, is a wall. */
+    private static final int WALL = 2;
+    /** Numbers of {@link Grid#near}: a side, another side, and the corner between them. */
+    private static final int[][] SQUARES = {{0, 2, 4}, {0, 3, 5}, {1, 2, 6}, {1, 3, 7}};
     private static final int SMOOTHINGS = 64;
     /** Over a deeper place, the building stays in the air. */
     private static final int DEEPEST = 12;
@@ -38,6 +44,8 @@ public final class Landscape<B> {
     private final Soil<B> soil;
     private final Function<Cell, B> world;
     private final Map<Cell, Change<B>> changes;
+    /** What is under each surface which was needed, from the top down. */
+    private final Map<Surface, List<B>> layers = new HashMap<>();
 
     Landscape(Soil<B> soil, Function<Cell, B> world, Map<Cell, Change<B>> changes) {
         this.soil = soil;
@@ -67,23 +75,37 @@ public final class Landscape<B> {
         taken.forEach(cell -> left.add(cell.column()));
         int bottom = selected.stream().mapToInt(Cell::y).min().orElse(0);
         int top = selected.stream().mapToInt(Cell::y).max().orElse(0);
-        for (Set<Column> hole : pieces(left)) {
-            Set<Column> around = around(hole);
-            around.removeAll(left);
-            Map<Column, Surface> land = this.land(around, bottom, top);
-            Map<Column, Surface> natural = new LinkedHashMap<>(land);
-            natural.values().removeIf(surface -> !surface.isNatural);
-            if (natural.isEmpty())
+        Predicate<Cell> isLeft = cell -> selected.contains(cell) && !arrivals.contains(cell);
+        for (List<Column> hole : new Grid(left, 0).pieces()) {
+            // The other holes are in it too: the land may be beyond them
+            Grid grid = new Grid(hole, AROUND);
+            boolean isInside = hole.stream().noneMatch(column -> soil.isOpen(world.apply(column.at(top + 1))));
+            @Nullable
+            Surface[] land = this.land(grid, left, bottom, top, isInside);
+            int[] models = grid.nearest(number -> land[number] != null && land[number].isNatural);
+            if (models[0] == Grid.NOTHING)
                 continue;
-            Set<Column> region = new HashSet<>(hole);
-            region.addAll(around);
-            Map<Column, Double> heights = heights(region, land);
-            Map<Column, Surface> models = spread(region, natural, List::getFirst);
-            for (Column column : hole) {
-                int ground = (int) Math.round(heights.get(column));
-                this.fill(column, ground, bottom, models.get(column),
-                        cell -> selected.contains(cell) && !arrivals.contains(cell));
-            }
+            double[] heights = Arrays.stream(grid.nearest(number -> land[number] != null))
+                    .mapToDouble(number -> land[number].height).toArray();
+            grid.smooth(heights, number -> land[number] != null, SMOOTHINGS);
+            for (int number = 0; number < grid.inside(); number++)
+                this.fill(grid.column(number), (int) Math.round(heights[number]), bottom, land[models[number]], isLeft);
+            List<Column> around = IntStream.range(grid.inside(), grid.size()).mapToObj(grid::column)
+                    .filter(column -> !left.contains(column)).toList();
+            for (int y = bottom; y <= top; y++)
+                this.flood(hole, around, y, isLeft);
+        }
+    }
+
+    /** Water comes back where it is nearly all around: on one side only, it would run over the land. */
+    private void flood(List<Column> hole, List<Column> around, int y, Predicate<Cell> isLeft) {
+        List<B> liquids = around.stream().map(column -> world.apply(column.at(y))).filter(soil::isLiquid).toList();
+        if (liquids.size() * 2 <= around.size())
+            return;
+        for (Column column : hole) {
+            Cell cell = column.at(y);
+            if (isLeft.test(cell) && soil.isOpen(this.after(cell)))
+                this.put(cell, liquids.getFirst());
         }
     }
 
@@ -102,91 +124,74 @@ public final class Landscape<B> {
 
     /** What there is that deep in the land next to it. */
     private B layer(Surface model, int depth) {
-        B layer = world.apply(model.cell());
-        for (int down = 1; down <= depth; down++) {
-            B next = world.apply(model.column.at(model.height - down));
-            if (soil.isNatural(next))
-                layer = next;
+        List<B> under = layers.computeIfAbsent(model,
+                surface -> new ArrayList<>(List.of(soil.bare(world.apply(surface.cell())))));
+        while (under.size() <= depth) {
+            B next = world.apply(model.column.at(model.height - under.size()));
+            under.add(soil.isNatural(next) ? soil.bare(next) : under.getLast());
         }
-        return soil.bare(layer);
+        return under.get(depth);
     }
 
-    /** The columns around where the land can be seen: neither under a tree nor under another building. */
-    private Map<Column, Surface> land(Set<Column> around, int bottom, int top) {
-        List<Surface> seen = new ArrayList<>();
-        for (Column column : around) {
-            Surface surface = this.surface(column, bottom, top);
-            if (surface != null)
-                seen.add(surface);
-        }
-        Map<Column, Surface> land = new LinkedHashMap<>();
-        if (seen.isEmpty())
-            return land;
-        int middle = seen.stream().mapToInt(Surface::height).sorted().skip(seen.size() / 2).findFirst().orElseThrow();
-        for (Surface surface : seen)
-            if (Math.abs(surface.height - middle) <= STEEPEST)
-                land.put(surface.column, surface);
-        return land;
+    /** The land around, where it can be seen: neither under a tree nor under another building. */
+    private @Nullable Surface[] land(Grid grid, Set<Column> left, int bottom, int top, boolean isInside) {
+        @Nullable
+        Surface[] all = new Surface[grid.size()];
+        for (int number = grid.inside(); number < all.length; number++)
+            if (!left.contains(grid.column(number)))
+                all[number] = this.surface(grid.column(number), bottom, top, isInside);
+        @Nullable
+        Surface[] seen = new Surface[all.length];
+        for (int number = grid.inside(); number < all.length; number++)
+            if (all[number] != null && !isWall(number, grid, all))
+                seen[number] = all[number];
+        int[] sorted = Arrays.stream(seen).filter(Objects::nonNull).mapToInt(Surface::height).sorted().toArray();
+        for (int number = 0; number < seen.length; number++)
+            if (seen[number] != null && Math.abs(seen[number].height - sorted[sorted.length / 2]) > STEEPEST)
+                seen[number] = null;
+        return seen;
     }
 
-    private @Nullable Surface surface(Column column, int bottom, int top) {
-        for (int y = top + REACH; y >= bottom - REACH; y--) {
+    /** Somebody may build with stone too: it is higher than what is next to it, and nothing behind it is as high. */
+    private static boolean isWall(int number, Grid grid, @Nullable Surface[] all) {
+        int height = all[number].height;
+        int[] near = grid.near(number);
+        if (Arrays.stream(near)
+                .noneMatch(next -> next != Grid.NOTHING && all[next] != null && all[next].height <= height - WALL))
+            return false;
+        // Two sides and the corner between them
+        for (int[] square : SQUARES)
+            if (Arrays.stream(square).map(side -> near[side])
+                    .allMatch(next -> next != Grid.NOTHING && all[next] != null && all[next].height > height - WALL))
+                return false;
+        return true;
+    }
+
+    /**
+     * @param isInside
+     *            whether the building was inside the rock: what is around it may have no top
+     */
+    private @Nullable Surface surface(Column column, int bottom, int top, boolean isInside) {
+        int highest = top + REACH;
+        B above = world.apply(column.at(highest + 1));
+        for (int y = highest; y >= bottom - REACH; y--) {
             B block = world.apply(column.at(y));
-            if (soil.isNatural(block) || soil.isWorked(block))
-                return soil.isOpen(world.apply(column.at(y + 1)))
-                        ? new Surface(column, y, soil.isNatural(block))
-                        : null;
-        }
-        return null;
-    }
-
-    /** From one side to the other without a step. */
-    private static Map<Column, Double> heights(Set<Column> region, Map<Column, Surface> land) {
-        Map<Column, Double> known = new LinkedHashMap<>();
-        land.forEach((column, surface) -> known.put(column, (double) surface.height));
-        Map<Column, Double> first = spread(region, known, Landscape::average);
-        List<Column> columns = new ArrayList<>(first.keySet());
-        Map<Column, Integer> places = new HashMap<>();
-        for (Column column : columns)
-            places.put(column, places.size());
-        // Those which are known come first and stay as they are
-        double[] heights = columns.stream().mapToDouble(first::get).toArray();
-        int[][] sides = columns.stream()
-                .map(column -> sides(column).stream().filter(places::containsKey).mapToInt(places::get).toArray())
-                .toArray(int[][]::new);
-        for (int i = 0; i < SMOOTHINGS; i++) {
-            double[] before = heights.clone();
-            for (int at = known.size(); at < heights.length; at++) {
-                double sum = 0;
-                for (int side : sides[at])
-                    sum += before[side];
-                heights[at] = sides[at].length == 0 ? before[at] : sum / sides[at].length;
+            if (this.isGround(block)) {
+                if (soil.isOpen(above))
+                    return new Surface(column, y, soil.isNatural(block));
+                // From the rock over a cave, down to its floor
+                if (!this.isGround(above))
+                    return null;
             }
+            above = block;
         }
-        Map<Column, Double> smooth = new HashMap<>();
-        for (int at = 0; at < heights.length; at++)
-            smooth.put(columns.get(at), heights[at]);
-        return smooth;
+        return isInside && this.isGround(above)
+                ? new Surface(column, highest, soil.isNatural(world.apply(column.at(highest))))
+                : null;
     }
 
-    private static double average(List<Double> numbers) {
-        return numbers.stream().mapToDouble(number -> number).average().orElseThrow();
-    }
-
-    /** Gives every column something, from the nearest ones which have it. */
-    private static <T> Map<Column, T> spread(Set<Column> region, Map<Column, T> known, Function<List<T>, T> pick) {
-        Map<Column, T> all = new LinkedHashMap<>(known);
-        Collection<Column> last = known.keySet();
-        while (!last.isEmpty()) {
-            Map<Column, T> next = new LinkedHashMap<>();
-            for (Column column : last)
-                for (Column near : near(column))
-                    if (region.contains(near) && !all.containsKey(near) && !next.containsKey(near))
-                        next.put(near, pick.apply(near(near).stream().filter(all::containsKey).map(all::get).toList()));
-            all.putAll(next);
-            last = next.keySet();
-        }
-        return all;
+    private boolean isGround(B block) {
+        return soil.isNatural(block) || soil.isWorked(block);
     }
 
     // --- Where it goes
@@ -205,7 +210,7 @@ public final class Landscape<B> {
             Cell base = below(motion.apply(foot));
             for (; gap.size() <= DEEPEST && soil.isOpen(this.after(base)); base = below(base))
                 gap.add(base);
-            B filler = gap.size() > DEEPEST ? null : this.filler(base, under);
+            B filler = gap.size() > DEEPEST || !soil.holds(this.after(base)) ? null : this.filler(base, under);
             if (filler != null)
                 gap.forEach(cell -> this.put(cell, filler));
         }
@@ -222,51 +227,5 @@ public final class Landscape<B> {
 
     private static Cell below(Cell cell) {
         return new Cell(cell.x(), cell.y() - 1, cell.z());
-    }
-
-    // --- Columns
-
-    /** The columns next to these ones. */
-    public static Set<Column> around(Set<Column> columns) {
-        Set<Column> around = new HashSet<>();
-        Collection<Column> last = columns;
-        for (int distance = 1; distance <= AROUND; distance++) {
-            Set<Column> next = new HashSet<>();
-            for (Column column : last)
-                for (Column near : near(column))
-                    if (!columns.contains(near) && around.add(near))
-                        next.add(near);
-            last = next;
-        }
-        return around;
-    }
-
-    /** Each building on its own: the land may be higher around the next one. */
-    private static List<Set<Column>> pieces(Set<Column> columns) {
-        List<Set<Column>> pieces = new ArrayList<>();
-        Set<Column> left = new HashSet<>(columns);
-        for (Column first : columns) {
-            if (!left.remove(first))
-                continue;
-            Set<Column> piece = new HashSet<>(Set.of(first));
-            List<Column> open = new ArrayList<>(List.of(first));
-            while (!open.isEmpty())
-                for (Column near : near(open.removeLast()))
-                    if (left.remove(near)) {
-                        piece.add(near);
-                        open.add(near);
-                    }
-            pieces.add(piece);
-        }
-        return pieces;
-    }
-
-    private static List<Column> sides(Column column) {
-        return List.of(column.plus(1, 0), column.plus(-1, 0), column.plus(0, 1), column.plus(0, -1));
-    }
-
-    private static List<Column> near(Column column) {
-        return List.of(column.plus(1, 0), column.plus(-1, 0), column.plus(0, 1), column.plus(0, -1), column.plus(1, 1),
-                column.plus(1, -1), column.plus(-1, 1), column.plus(-1, -1));
     }
 }

@@ -437,10 +437,8 @@ public final class Works {
             cut.removeFirst();
             return;
         }
-        Set<ChunkPos> chunks = new HashSet<>();
-        saved.changes().changes().keySet().forEach(cell -> chunks.add(new ChunkPos(cell.x() >> 4, cell.z() >> 4)));
         boolean isLoaded = true;
-        for (ChunkPos chunk : chunks) {
+        for (ChunkPos chunk : saved.chunks()) {
             level.getChunkSource().addTicketWithRadius(TicketType.PORTAL, chunk, RADIUS_WITH_ENTITIES);
             LevelChunk there = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
             isLoaded &= there != null && level.areEntitiesLoaded(chunk.pack());

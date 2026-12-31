@@ -3,6 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.operation;
 
+import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
@@ -181,7 +182,14 @@ public final class Workshop {
     }
 
     public Plan plan(Project project) throws Refusal {
-        return Plan.of(project, this.level(project), LARGEST_VOLUME);
+        try {
+            return Plan.of(project, this.level(project), LARGEST_VOLUME);
+        } catch (RuntimeException defect) {
+            // Every step of the wheel and every arrival of a player goes through here: a defect must not stop the
+            // server
+            Cromlech.LOGGER.error("What {} would change cannot be worked out", project.name(), defect);
+            throw new Refusal("defect");
+        }
     }
 
     public ServerLevel level(Project project) throws Refusal {

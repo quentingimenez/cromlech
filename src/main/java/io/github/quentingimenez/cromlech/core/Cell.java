@@ -15,6 +15,12 @@ public record Cell(int x, int y, int z) {
         return new Cell(x - other.x, y - other.y, z - other.z);
     }
 
+    /** Places next to each other are told apart: the usual way gives thousands of them the same number. */
+    @Override
+    public int hashCode() {
+        return (x * 0x9E3779B1 + y) * 0x85EBCA77 + z * 0xC2B2AE3D;
+    }
+
     public Column column() {
         return new Column(x, z);
     }

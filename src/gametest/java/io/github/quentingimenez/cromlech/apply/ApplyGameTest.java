@@ -17,9 +17,11 @@ import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +46,7 @@ import net.minecraft.world.entity.decoration.painting.Painting;
 import net.minecraft.world.entity.decoration.painting.PaintingVariants;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -303,6 +306,15 @@ public class ApplyGameTest {
         helper.assertTrue(helper.getLevel().getEntity(copy.getUUID()) == null, "The copy is still there");
         request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
         assertCopies(helper, frame, stand);
+
+        // Once more at the same place, for a block which is missing: these are there already
+        helper.setBlock(WALL.east(BY), Blocks.AIR);
+        report = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().report();
+        helper.assertTrue(report.decorations() == 0, "Twice at the same place: " + report);
+        assertCopies(helper, frame, stand);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        assertCopies(helper, frame, stand);
+        helper.setBlock(WALL.east(BY), Blocks.STONE);
 
         // What was put there since would be lost
         copyOf(helper, frame).setItem(new ItemStack(Items.DIAMOND), false);
@@ -782,6 +794,33 @@ public class ApplyGameTest {
         viewer.helper.assertTrue(again.cut.size() == 1, "Not seen as cut");
         again.tick();
         viewer.helper.assertTrue(again.cut.isEmpty(), "Not finished");
+    }
+
+    /** A painting may be in the chunk next to its wall: the game has to read it before anything is finished. */
+    @GameTest
+    public void aCrashWaitsForTheDecorations(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        ArmorStand stand = helper.spawn(EntityTypes.ARMOR_STAND, STAND);
+        Works.Answer done = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        Saved saved = viewer.can(() -> read(viewer, done.order().number()));
+        Saved alone = new Saved(saved.entry(), new ChangeSet<>(Map.of()), saved.decorations(), saved.space());
+        helper.assertTrue(
+                alone.chunks()
+                        .equals(new HashSet<>(List.of(ChunkPos.containing(helper.absolutePos(STAND)),
+                                ChunkPos.containing(helper.absolutePos(STAND.east(BY)))))),
+                "Chunks: " + alone.chunks());
+        helper.assertTrue(saved.chunks().containsAll(alone.chunks()), "Chunks: " + saved.chunks());
+        stand.discard();
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private static Saved read(Viewer viewer, int number) {
+        try {
+            return works(viewer).history().read(number, viewer.level().registryAccess());
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
     }
 
     @GameTest

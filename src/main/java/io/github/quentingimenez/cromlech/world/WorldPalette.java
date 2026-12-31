@@ -14,10 +14,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
@@ -25,14 +28,17 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.SideChainPart;
 import net.minecraft.world.level.block.state.properties.StairsShape;
 
 /** The blocks of the game. */
 public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<Content> {
     private static final TagKey<Block> GROUND = TagKey.create(Registries.BLOCK, Cromlech.id("ground"));
     private static final TagKey<Block> WORKED_GROUND = TagKey.create(Registries.BLOCK, Cromlech.id("worked_ground"));
-    /** Each one turns into another by itself, as soon as something covers it or not. */
-    private static final Set<Block> GROWING = Set.of(Blocks.DIRT, Blocks.GRASS_BLOCK, Blocks.MYCELIUM);
+    private static final TagKey<Block> GIVES_WAY = TagKey.create(Registries.BLOCK, Cromlech.id("gives_way"));
+    /** In each of these, one turns into another by itself, as soon as something covers it or not. */
+    private static final List<Set<Block>> GROWING = List.of(Set.of(Blocks.DIRT, Blocks.GRASS_BLOCK, Blocks.MYCELIUM),
+            Set.of(Blocks.NETHERRACK, Blocks.CRIMSON_NYLIUM, Blocks.WARPED_NYLIUM));
     /** Swaps east and west, as a motion does. */
     private static final Mirror MIRROR = Mirror.FRONT_BACK;
     private static final String BEES = "bees";
@@ -86,11 +92,19 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         return after;
     }
 
-    /** The game forgets that left and right swap, for the corners of stairs and for the halves of large chests. */
+    /** The game forgets that left and right swap: for the corners of stairs, large chests and rows of shelves. */
     private static BlockState mirrored(BlockState state) {
         if (state.hasProperty(BlockStateProperties.CHEST_TYPE))
             return state.mirror(MIRROR).setValue(BlockStateProperties.CHEST_TYPE,
                     state.getValue(BlockStateProperties.CHEST_TYPE).getOpposite());
+        if (state.hasProperty(BlockStateProperties.SIDE_CHAIN_PART))
+            return state.mirror(MIRROR).setValue(BlockStateProperties.SIDE_CHAIN_PART,
+                    switch (state.getValue(BlockStateProperties.SIDE_CHAIN_PART)) {
+                        case LEFT -> SideChainPart.RIGHT;
+                        case RIGHT -> SideChainPart.LEFT;
+                        case CENTER -> SideChainPart.CENTER;
+                        case UNCONNECTED -> SideChainPart.UNCONNECTED;
+                    });
         if (!state.hasProperty(BlockStateProperties.STAIRS_SHAPE)
                 || !state.hasProperty(BlockStateProperties.HORIZONTAL_FACING))
             return state.mirror(MIRROR);
@@ -139,8 +153,8 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public boolean isSameBlock(Content one, Content other) {
-        return one.state().is(other.state().getBlock())
-                || GROWING.contains(one.state().getBlock()) && GROWING.contains(other.state().getBlock());
+        return one.state().is(other.state().getBlock()) || GROWING.stream()
+                .anyMatch(same -> same.contains(one.state().getBlock()) && same.contains(other.state().getBlock()));
     }
 
     @Override
@@ -155,12 +169,24 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public boolean isOpen(Content block) {
-        return block.state().canBeReplaced();
+        return block.state().canBeReplaced() || block.state().is(GIVES_WAY);
+    }
+
+    @Override
+    public boolean isLiquid(Content block) {
+        return block.state().getBlock() instanceof LiquidBlock && block.state().getFluidState().isSource();
+    }
+
+    @Override
+    public boolean holds(Content block) {
+        return this.isNatural(block) || this.isWorked(block)
+                || block.state().isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP)
+                        && !block.state().is(BlockTags.LOGS);
     }
 
     @Override
     public Content bare(Content block) {
-        return new Content(block.state().trySetValue(BlockStateProperties.SNOWY, false), block.data());
+        return new Content(block.state().trySetValue(BlockStateProperties.SNOWY, false), null);
     }
 
     @Override

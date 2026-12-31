@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 
@@ -29,8 +30,11 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
         Selection selection = Selection.of(project, level, largestVolume);
         Cell pivot = selection.pivot();
         Selection.checkLoaded(arrival(project.motion(), selection, pivot), level);
+        Selection.checkLoaded(
+                project.added().stream().map(pos -> project.motion().apply(Content.cell(pos), pivot).column()).toList(),
+                level);
         if (project.healsGround() && !project.isCopy())
-            Selection.checkLoaded(Landscape.around(selection.columns()), level);
+            Selection.checkLoaded(columns(selection), Landscape.AROUND, level);
         WorldPalette palette = new WorldPalette(level);
         ChangeSet<Content> changes = Planner.plan(selection.cells(), pivot, project.motion(), project.isCopy(), palette,
                 cell -> Content.read(level, Content.pos(cell)), project.healsGround() ? palette : null);
@@ -56,6 +60,11 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
                 .withExceptions(moved.apply(project.added()), moved.apply(project.removed()))
                 .withHeight(Optional.of(new Height(selection.bottom() + up, selection.top() + up)))
                 .withMotion(Motion.NONE, false);
+    }
+
+    /** Also those of the blocks chosen one by one, out of the shape. */
+    private static Set<Column> columns(Selection selection) {
+        return selection.cells().stream().map(Cell::column).collect(Collectors.toSet());
     }
 
     private static Set<Column> arrival(Motion motion, Selection selection, Cell pivot) {

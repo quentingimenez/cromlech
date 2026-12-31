@@ -10,15 +10,18 @@ import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import java.io.IOException;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -29,6 +32,14 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
     /** For each block: its place, what is there before and after (a state, what it holds) and where it comes from. */
     private static final int NUMBERS = 11;
     private static final int NOTHING = -1;
+
+    /** Where something changes. A painting may be in the chunk next to its wall. */
+    Set<ChunkPos> chunks() {
+        Set<ChunkPos> chunks = new HashSet<>();
+        changes.changes().keySet().forEach(cell -> chunks.add(new ChunkPos(cell.x() >> 4, cell.z() >> 4)));
+        decorations.forEach(decoration -> chunks.addAll(decoration.chunks()));
+        return chunks;
+    }
 
     CompoundTag write() {
         ListTag states = new ListTag();

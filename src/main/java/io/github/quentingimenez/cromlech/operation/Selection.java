@@ -26,13 +26,17 @@ import net.minecraft.world.level.block.state.BlockState;
 /** The blocks a project chooses in the world as it is now. */
 public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cells) {
     static final String NOT_LOADED = "not_loaded";
+    /** The blocks next to the chosen ones tell which air is a room. */
+    private static final int NEXT = 1;
 
     public static Selection of(Project project, ServerLevel level, int largestVolume) throws Refusal {
         List<BlockPos> points = project.points();
         if (points.size() < 2)
             throw new Refusal("too_few_points", points.size(), project.kind() == ShapeKind.BOX ? 2 : 3);
         Set<Column> columns = columns(project, largestVolume);
-        checkLoaded(columns, level);
+        checkLoaded(columns, NEXT, level);
+        // They may be anywhere, whatever the shape
+        checkLoaded(project.added().stream().map(pos -> Content.cell(pos).column()).toList(), NEXT, level);
         BlockFilter ignored = new BlockFilter(project.ignored());
         Height height = project.height().orElseGet(() -> guessHeight(points, columns, level, ignored));
         long volume = columns.size() * (long) (height.top() - height.bottom() + 1);
@@ -51,9 +55,19 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
 
     /** Reading a far place would load it, or even create it, and stop the server for seconds. */
     public static void checkLoaded(Collection<Column> columns, ServerLevel level) throws Refusal {
+        checkLoaded(columns, 0, level);
+    }
+
+    /**
+     * @param around
+     *            how far around these columns, less than a chunk
+     */
+    static void checkLoaded(Collection<Column> columns, int around, ServerLevel level) throws Refusal {
         Set<ChunkPos> chunks = new HashSet<>();
         for (Column column : columns)
-            chunks.add(new ChunkPos(column.x() >> 4, column.z() >> 4));
+            for (int x = column.x() - around >> 4; x <= column.x() + around >> 4; x++)
+                for (int z = column.z() - around >> 4; z <= column.z() + around >> 4; z++)
+                    chunks.add(new ChunkPos(x, z));
         for (ChunkPos chunk : chunks)
             if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null)
                 throw new Refusal(NOT_LOADED);

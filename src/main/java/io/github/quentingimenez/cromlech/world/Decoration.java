@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
@@ -28,6 +29,7 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -47,7 +49,10 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     private static final TagKey<EntityType<?>> MOVES_ALONG = TagKey.create(Registries.ENTITY_TYPE,
             Cromlech.id("moves_along"));
     /** Where an entity is and where it looks. The two last ones are of item frames and of paintings. */
-    private static final List<String> PLACE = List.of("Pos", "Rotation", "block_pos", "Facing", "facing");
+    private static final List<String> PLACE = List.of(Entity.TAG_POS, "Rotation", "block_pos", "Facing", "facing");
+
+    /** An armor stand may have been pushed a little. */
+    private static final double SAME_PLACE = 0.5;
 
     /** What a frame shows, and what an armor stand wears. */
     private static final List<String> ITEMS = List.of("Item", "equipment");
@@ -81,15 +86,34 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         return decorations;
     }
 
-    /** Others like these, where a copy arrives. What they hold would exist twice: they are empty. */
+    /**
+     * Others like these, where a copy arrives. What they hold would exist twice: they are empty. Those which are there
+     * already, from the same copy done before, are not put once more.
+     */
     public static List<Decoration> copied(ServerLevel level, List<Entity> entities, Cell pivot, Motion motion) {
-        return moved(level, entities, pivot, motion).stream().map(decoration -> {
+        return moved(level, entities, pivot, motion).stream().filter(one -> !one.isThereAlready(level)).map(one -> {
             UUID id = UUID.randomUUID();
-            CompoundTag data = decoration.data.copy();
+            CompoundTag data = one.data.copy();
             ITEMS.forEach(data::remove);
             data.store(Entity.TAG_UUID, UUIDUtil.CODEC, id);
-            return new Decoration(id, data, new CompoundTag(), decoration.after);
+            return new Decoration(id, data, new CompoundTag(), one.after);
         }).toList();
+    }
+
+    private boolean isThereAlready(ServerLevel level) {
+        Entity wanted = create(level, data.copy().merge(after));
+        return wanted != null
+                && !level.getEntities((Entity) null, wanted.getBoundingBox().inflate(1),
+                        there -> there.is(wanted.getType())
+                                && there.position().closerThan(wanted.position(), SAME_PLACE)
+                                && there.getDirection() == wanted.getDirection())
+                        .isEmpty();
+    }
+
+    /** Where it was and where it goes. */
+    public List<ChunkPos> chunks() {
+        return Stream.of(before, after).flatMap(place -> place.read(Entity.TAG_POS, Vec3.CODEC).stream())
+                .map(place -> ChunkPos.containing(BlockPos.containing(place))).toList();
     }
 
     /** Whether it will be in the world. */

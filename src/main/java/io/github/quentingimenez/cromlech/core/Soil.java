@@ -14,6 +14,12 @@ public interface Soil<B> {
     /** Air, or what gives way when a block is put there: grass, snow, water. */
     boolean isOpen(B block);
 
-    /** The block without what lies on it. */
+    /** What fills the land up to its own level: water, but not what flows out of it. */
+    boolean isLiquid(B block);
+
+    /** Whether ground can lie on it: not on the leaves of a tree. */
+    boolean holds(B block);
+
+    /** The block on its own: without the snow on it, and without what is hidden in it. */
     B bare(B block);
 }
