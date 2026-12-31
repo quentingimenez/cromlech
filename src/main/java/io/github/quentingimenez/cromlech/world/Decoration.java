@@ -11,6 +11,7 @@ import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Spot;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -33,7 +34,7 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * A painting, an item frame or an armor stand which goes along with the building: all it is, and the part of it which
- * tells where it is, before and after.
+ * tells where it is, before and after. A copy was nowhere before.
  */
 public record Decoration(UUID id, CompoundTag data, CompoundTag before, CompoundTag after) {
     public static final Codec<Decoration> CODEC = RecordCodecBuilder
@@ -47,6 +48,9 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
             Cromlech.id("moves_along"));
     /** Where an entity is and where it looks. The two last ones are of item frames and of paintings. */
     private static final List<String> PLACE = List.of("Pos", "Rotation", "block_pos", "Facing", "facing");
+
+    /** What a frame shows, and what an armor stand wears. */
+    private static final List<String> ITEMS = List.of("Item", "equipment");
 
     /** Those of the chosen blocks: on one of them, or in the rooms. */
     public static List<Entity> find(ServerLevel level, Set<Cell> chosen) {
@@ -75,6 +79,31 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
             decorations.add(new Decoration(entity.getUUID(), data, place(data), place(save(moved))));
         }
         return decorations;
+    }
+
+    /** Others like these, where a copy arrives. What they hold would exist twice: they are empty. */
+    public static List<Decoration> copied(ServerLevel level, List<Entity> entities, Cell pivot, Motion motion) {
+        return moved(level, entities, pivot, motion).stream().map(decoration -> {
+            UUID id = UUID.randomUUID();
+            CompoundTag data = decoration.data.copy();
+            ITEMS.forEach(data::remove);
+            data.store(Entity.TAG_UUID, UUIDUtil.CODEC, id);
+            return new Decoration(id, data, new CompoundTag(), decoration.after);
+        }).toList();
+    }
+
+    /** Whether it will be in the world. */
+    public boolean arrives(ServerLevel level) {
+        return !after.isEmpty() && (before.isEmpty() || level.getEntity(id) != null);
+    }
+
+    /** Where it goes away with something in it, as a copy does which got something since. */
+    public Optional<Cell> lost(ServerLevel level) {
+        Entity entity = after.isEmpty() ? level.getEntity(id) : null;
+        CompoundTag now = entity == null ? null : save(entity);
+        return now == null || ITEMS.stream().noneMatch(now::contains)
+                ? Optional.empty()
+                : Optional.of(Content.cell(entity.blockPosition()));
     }
 
     private static void move(Entity entity, Cell pivot, Motion motion) {
@@ -117,8 +146,10 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         return new Decoration(id, data, after, before);
     }
 
-    /** Takes it out of the world and gives it as it is now, or nothing when it is gone. */
+    /** Takes it out of the world and gives it as it is now, or nothing when it is gone. A copy only starts to be. */
     public @Nullable Decoration take(ServerLevel level) {
+        if (before.isEmpty())
+            return this;
         Entity entity = level.getEntity(id);
         CompoundTag now = entity == null ? null : save(entity);
         if (now == null)
@@ -138,6 +169,8 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     }
 
     private void add(ServerLevel level, CompoundTag place) {
+        if (place.isEmpty())
+            return;
         Entity entity = create(level, data.copy().merge(place));
         if (entity != null)
             level.addFreshEntity(entity);

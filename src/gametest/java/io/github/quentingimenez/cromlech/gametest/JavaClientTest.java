@@ -20,6 +20,7 @@ public class JavaClientTest implements FabricClientGameTest {
                 PreviewScenario scenario = new PreviewScenario(new JavaGameClient(context, world), null);
                 scenario.play();
                 scenario.applyAndUndo();
+                scenario.turnAndMend();
                 scenario.prepareToLeave();
                 save = world.getWorldSave();
             }

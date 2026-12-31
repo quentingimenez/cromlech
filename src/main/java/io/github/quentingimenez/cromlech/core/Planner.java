@@ -12,6 +12,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import org.jetbrains.annotations.Nullable;
 
 /** Turns a selection and a motion into the blocks to change. */
 public final class Planner {
@@ -21,8 +23,12 @@ public final class Planner {
     private Planner() {
     }
 
+    /**
+     * @param soil
+     *            to mend the ground too, or nothing to leave it as it is
+     */
     public static <B> ChangeSet<B> plan(Set<Cell> selected, Cell pivot, Motion motion, boolean isCopy,
-            Palette<B> palette, Function<Cell, B> world) {
+            Palette<B> palette, Function<Cell, B> world, @Nullable Soil<B> soil) {
         Set<Cell> taken = withoutOpenAir(selected, cell -> palette.isAir(world.apply(cell)));
         Map<Cell, Change<B>> changes = new LinkedHashMap<>();
         if (!isCopy)
@@ -35,6 +41,13 @@ public final class Planner {
                     isCopy
                             ? new Change<>(world.apply(target), palette.emptied(block), null)
                             : new Change<>(world.apply(target), block, palette.isAir(block) ? null : cell));
+        }
+        if (soil != null && !motion.equals(Motion.NONE)) {
+            Landscape<B> land = new Landscape<>(soil, world, changes);
+            if (!isCopy)
+                land.mend(selected, taken,
+                        taken.stream().map(cell -> motion.apply(cell, pivot)).collect(Collectors.toSet()));
+            land.holdUp(taken, cell -> motion.apply(cell, pivot));
         }
         changes.entrySet().removeIf(entry -> {
             Change<B> change = entry.getValue();

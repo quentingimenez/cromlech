@@ -1,0 +1,23 @@
+{
+  "values": [
+    "#minecraft:substrate_overworld",
+    "#minecraft:base_stone_overworld",
+    "#minecraft:base_stone_nether",
+    "#minecraft:sand",
+    "#minecraft:nylium",
+    "#minecraft:terracotta",
+    "#minecraft:ice",
+    "minecraft:clay",
+    "minecraft:gravel",
+    "minecraft:suspicious_gravel",
+    "minecraft:sandstone",
+    "minecraft:red_sandstone",
+    "minecraft:snow_block",
+    "minecraft:calcite",
+    "minecraft:dripstone_block",
+    "minecraft:magma_block",
+    "minecraft:soul_sand",
+    "minecraft:soul_soil",
+    "minecraft:end_stone"
+  ]
+}

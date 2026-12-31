@@ -8,8 +8,10 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
 import io.github.quentingimenez.cromlech.core.Motion;
+import io.github.quentingimenez.cromlech.core.Spot;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.project.Project;
@@ -31,6 +33,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityTypes;
@@ -46,6 +49,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -208,6 +212,130 @@ public class ApplyGameTest {
         around(helper, ItemFrame.class).forEach(Entity::discard);
         Viewer.leave(viewer);
         helper.succeed();
+    }
+
+    /** Grass with dirt under it, two blocks lower to the east. A house of planks takes the place of some grass. */
+    private static Viewer prepareGround(GameTestHelper helper) {
+        for (int x = 0; x < 8; x++)
+            for (int z = 0; z < 8; z++) {
+                int top = x < 5 ? 3 : 1;
+                for (int y = 0; y < top; y++)
+                    helper.setBlock(new BlockPos(x, y, z), Blocks.DIRT);
+                helper.setBlock(new BlockPos(x, top, z),
+                        Blocks.GRASS_BLOCK.defaultBlockState().setValue(BlockStateProperties.SNOWY, x < 5));
+            }
+        BlockPos.betweenClosed(HOUSE, HOUSE.offset(1, 1, 1)).forEach(pos -> helper.setBlock(pos, Blocks.OAK_PLANKS));
+        Viewer viewer = Viewer.builder(helper);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(0, 6, 0))));
+        viewer.box(HOUSE, HOUSE.offset(1, 1, 1));
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), false));
+        viewer.edit(Edit.healGround(true));
+        return viewer;
+    }
+
+    private static final BlockPos HOUSE = new BlockPos(1, 3, 3);
+
+    @GameTest
+    public void theGroundIsMended(GameTestHelper helper) {
+        Viewer viewer = prepareGround(helper);
+        BlockPos under = HOUSE.east(BY).below();
+        Order order = viewer.can(() -> works(viewer).look(viewer.player));
+        // The hole is smaller than somebody: only the ground is there
+        Vec3 hole = Vec3.atLowerCornerOf(helper.absolutePos(under));
+        helper.assertTrue(
+                order.space().holds(new Spot(hole.x + 0.2, hole.y + 0.1, hole.z + 0.2),
+                        new Spot(hole.x + 0.8, hole.y + 0.9, hole.z + 0.8)),
+                "Nobody is watched where the ground arrives");
+
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        for (BlockPos pos : List.of(HOUSE, HOUSE.offset(1, 0, 1))) {
+            helper.assertBlockPresent(Blocks.GRASS_BLOCK, pos);
+            helper.assertBlockProperty(pos, BlockStateProperties.SNOWY, false);
+            helper.assertBlockPresent(Blocks.AIR, pos.above());
+            helper.assertBlockPresent(Blocks.OAK_PLANKS, pos.east(BY));
+            helper.assertBlockPresent(Blocks.DIRT, pos.east(BY).below());
+        }
+        // Grass grows on what is in the light: nobody built there
+        helper.setBlock(under, Blocks.GRASS_BLOCK);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        helper.assertBlockPresent(Blocks.AIR, under);
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, HOUSE);
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        helper.setBlock(under, Blocks.STONE);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The ground may be much larger than the building. */
+    @GameTest
+    public void tooMuchGroundIsRefused(GameTestHelper helper) {
+        Viewer viewer = prepareGround(helper);
+        viewer.edit(Edit.move(new BlockPos(0, 4, 0), false));
+        // Eight blocks: sixteen changes, and twenty more of dirt under them
+        viewer.cannot("too_large", () -> Plan.of(project(viewer), helper.getLevel(), 8));
+        viewer.edit(Edit.healGround(false));
+        viewer.can(() -> Plan.of(project(viewer), helper.getLevel(), 8));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** What a frame shows and what a stand wears would exist twice. */
+    @GameTest
+    public void aCopyHasItsOwnDecorations(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.move(BlockPos.ZERO, true));
+        ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(WALL.above()).north(), Direction.NORTH);
+        frame.setItem(new ItemStack(Items.CLOCK), false);
+        helper.getLevel().addFreshEntity(frame);
+        ArmorStand stand = helper.spawn(EntityTypes.ARMOR_STAND, STAND);
+        stand.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+
+        Report report = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().report();
+        helper.assertTrue(report.decorations() == 2, "Decorations: " + report);
+        ItemFrame copy = copyOf(helper, frame);
+        assertCopies(helper, frame, stand);
+
+        // Undone, only the copies go away
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        helper.assertTrue(around(helper, ItemFrame.class).equals(List.of(frame))
+                && around(helper, ArmorStand.class).equals(List.of(stand)), "The copies are still there");
+        helper.assertTrue(helper.getLevel().getEntity(copy.getUUID()) == null, "The copy is still there");
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        assertCopies(helper, frame, stand);
+
+        // What was put there since would be lost
+        copyOf(helper, frame).setItem(new ItemStack(Items.DIAMOND), false);
+        Report lost = request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED).order().report();
+        helper.assertTrue(lost.lost().equals(List.of(Content.cell(copyOf(helper, frame).blockPosition()))),
+                "Lost: " + lost);
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(around(helper, ItemFrame.class).equals(List.of(frame)), "The copy is still there");
+        frame.discard();
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private static ItemFrame copyOf(GameTestHelper helper, ItemFrame frame) {
+        return around(helper, ItemFrame.class).stream().filter(other -> other != frame).findFirst()
+                .orElseThrow(() -> helper.assertionException(Component.literal("The frame has no copy")));
+    }
+
+    private static void assertCopies(GameTestHelper helper, ItemFrame frame, ArmorStand stand) {
+        helper.assertTrue(!frame.isRemoved() && frame.getItem().is(Items.CLOCK) && !stand.isRemoved()
+                && stand.getItemBySlot(EquipmentSlot.HEAD).is(Items.IRON_HELMET), "The first ones changed");
+        ItemFrame copy = copyOf(helper, frame);
+        helper.assertTrue(
+                copy.position().equals(frame.position().add(BY, 0, 0)) && copy.getItem().isEmpty()
+                        && around(helper, ItemFrame.class).size() == 2,
+                "The copy is " + copy + " with " + copy.getItem());
+        List<ArmorStand> stands = around(helper, ArmorStand.class);
+        helper.assertTrue(
+                stands.size() == 2
+                        && stands.stream().filter(other -> other != stand)
+                                .allMatch(other -> other.position().equals(stand.position().add(BY, 0, 0))
+                                        && other.getItemBySlot(EquipmentSlot.HEAD).isEmpty()),
+                "The stands are " + stands);
     }
 
     /** Four blocks wide: its place is not in the middle of what it covers. */

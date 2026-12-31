@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.operation;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Column;
+import io.github.quentingimenez.cromlech.core.Landscape;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
 import io.github.quentingimenez.cromlech.core.Planner;
@@ -28,8 +29,14 @@ public record Plan(Project project, ServerLevel level, Selection selection, Cell
         Selection selection = Selection.of(project, level, largestVolume);
         Cell pivot = selection.pivot();
         Selection.checkLoaded(arrival(project.motion(), selection, pivot), level);
-        ChangeSet<Content> changes = Planner.plan(selection.cells(), pivot, project.motion(), project.isCopy(),
-                new WorldPalette(level), cell -> Content.read(level, Content.pos(cell)));
+        if (project.healsGround() && !project.isCopy())
+            Selection.checkLoaded(Landscape.around(selection.columns()), level);
+        WorldPalette palette = new WorldPalette(level);
+        ChangeSet<Content> changes = Planner.plan(selection.cells(), pivot, project.motion(), project.isCopy(), palette,
+                cell -> Content.read(level, Content.pos(cell)), project.healsGround() ? palette : null);
+        // A move changes twice what is chosen at most: the rest is ground
+        if (changes.changes().size() > 2L * largestVolume)
+            throw new Refusal("too_large", changes.changes().size(), 2L * largestVolume);
         for (Cell cell : changes.changes().keySet())
             if (level.isOutsideBuildHeight(cell.y()))
                 throw new Refusal("out_of_world");

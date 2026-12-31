@@ -1,0 +1,374 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.IntBinaryOperator;
+import net.jqwik.api.Arbitraries;
+import net.jqwik.api.Arbitrary;
+import net.jqwik.api.Combinators;
+import net.jqwik.api.ForAll;
+import net.jqwik.api.Property;
+import net.jqwik.api.Provide;
+import org.junit.jupiter.api.Test;
+
+class LandscapeTest {
+    private static final Piece GRASS = Piece.of("grass");
+    private static final Piece DIRT = Piece.of("dirt");
+    private static final Piece STONE = Piece.of("stone");
+    private static final Piece SAND = Piece.of("sand");
+    private static final Piece PATH = Piece.of("path");
+    private static final Piece FLOWER = Piece.of("flower");
+    private static final Piece PLANKS = Piece.of("planks");
+    private static final Set<Piece> LAND = Set.of(GRASS, DIRT, STONE, SAND);
+    private static final Soil<Piece> SOIL = new Soil<>() {
+        @Override
+        public boolean isNatural(Piece piece) {
+            return LAND.contains(piece) || piece.name().equals("snowy grass");
+        }
+
+        @Override
+        public boolean isWorked(Piece piece) {
+            return piece.equals(PATH);
+        }
+
+        @Override
+        public boolean isOpen(Piece piece) {
+            return piece.equals(Piece.AIR) || piece.equals(FLOWER);
+        }
+
+        @Override
+        public Piece bare(Piece piece) {
+            return piece.name().equals("snowy grass") ? GRASS : piece;
+        }
+    };
+    private static final int FAR = 24;
+
+    private final Ground ground = new Ground();
+
+    /** Grass, two layers of dirt, then stone. */
+    private void land(IntBinaryOperator height) {
+        for (int x = -8; x <= FAR + 12; x++)
+            for (int z = -8; z <= 12; z++) {
+                int top = height.applyAsInt(x, z);
+                for (int y = top - 12; y <= top; y++)
+                    ground.set(new Cell(x, y, z), y == top ? GRASS : y >= top - 2 ? DIRT : STONE);
+            }
+    }
+
+    /** A block of planks from one corner to the other, with a room inside. */
+    private Set<Cell> house(int bottom, int top) {
+        Set<Cell> cells = new HashSet<>();
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                for (int y = bottom; y <= top; y++) {
+                    Cell cell = new Cell(x, y, z);
+                    boolean isInside = x > 0 && x < 4 && z > 0 && z < 4 && y > bottom && y < top;
+                    ground.set(cell, isInside ? Piece.AIR : PLANKS);
+                    cells.add(cell);
+                }
+        return cells;
+    }
+
+    private ChangeSet<Piece> go(Set<Cell> selected, Motion motion, boolean isCopy) {
+        ChangeSet<Piece> changes = Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, ground::get, SOIL);
+        ground.apply(changes);
+        return changes;
+    }
+
+    private static Motion by(int x, int y, int z) {
+        return Motion.NONE.moved(new Cell(x, y, z));
+    }
+
+    private void assertColumn(int x, int z, int top, Piece... down) {
+        for (int i = 0; i < down.length; i++)
+            assertEquals(down[i], ground.get(new Cell(x, top - i, z)), x + " " + (top - i) + " " + z);
+    }
+
+    @Test
+    void theHoleIsLikeTheLandAround() {
+        this.land((x, z) -> 0);
+        Map<Cell, Piece> before = ground.copy();
+        // A cellar of four layers, its room included
+        go(this.house(-4, 5), by(FAR, 0, 0), false);
+        for (Map.Entry<Cell, Piece> one : before.entrySet())
+            if (one.getKey().x() < FAR)
+                assertEquals(one.getValue(), ground.get(one.getKey()), "At " + one.getKey());
+        for (int y = 1; y <= 5; y++)
+            assertEquals(Piece.AIR, ground.get(new Cell(2, y, 2)));
+        // The room of the cellar is still one, there
+        assertEquals(Piece.AIR, ground.get(new Cell(FAR + 2, -2, 2)));
+    }
+
+    @Test
+    void withoutItTheHoleStays() {
+        this.land((x, z) -> 0);
+        ChangeSet<Piece> changes = Planner.plan(this.house(0, 3), Cell.ZERO, by(FAR, 0, 0), false, Piece.PALETTE,
+                ground::get, null);
+        assertEquals(Piece.AIR, changes.changes().get(new Cell(2, 0, 2)).after());
+    }
+
+    @Test
+    void aSlopeGoesOnWithoutAStep() {
+        this.land((x, z) -> Math.floorDiv(x, 2));
+        go(this.house(-3, 8), by(FAR, 0, 0), false);
+        for (int z = 0; z < 5; z++)
+            for (int x = -1; x < 5; x++) {
+                int step = this.top(x + 1, z) - this.top(x, z);
+                assertTrue(step >= 0 && step <= 1, "From " + this.top(x, z) + " to " + this.top(x + 1, z));
+            }
+        assertColumn(2, 2, 1, GRASS, DIRT, DIRT, STONE);
+    }
+
+    private int top(int x, int z) {
+        for (int y = 70; y > -20; y--)
+            if (SOIL.isNatural(ground.get(new Cell(x, y, z))))
+                return y;
+        throw new AssertionError("No ground at " + x + " " + z);
+    }
+
+    @Test
+    void aCliffNextToItIsNotItsGround() {
+        this.land((x, z) -> x > 4 ? 9 : 0);
+        go(this.house(0, 9), by(0, 20, 0), false);
+        for (int x = 0; x < 5; x++)
+            assertEquals(0, this.top(x, 2), "At " + x);
+    }
+
+    @Test
+    void fourBlocksHigherItIsStillAHill() {
+        for (int step = 4; step <= 5; step++) {
+            int cliff = 60 + step;
+            ground.pieces.clear();
+            this.land((x, z) -> x > 4 ? cliff : 60);
+            go(this.house(60, 69), by(0, 20, 0), false);
+            assertEquals(step == 4, this.top(4, 2) > 60, "A step of " + step + " gives " + this.top(4, 2));
+            assertEquals(60, this.top(0, 2));
+        }
+    }
+
+    @Test
+    void aCellarUnderTheGrassIsFilled() {
+        this.land((x, z) -> 0);
+        Map<Cell, Piece> before = ground.copy();
+        for (int top : new int[]{-1, -3, -8}) {
+            go(this.house(top - 3, top), by(FAR, 0, 0), false);
+            before.forEach((cell, piece) -> {
+                if (cell.x() < FAR)
+                    assertEquals(piece, ground.get(cell), "Under " + top + ", at " + cell);
+            });
+        }
+    }
+
+    @Test
+    void aFloorLevelWithTheGroundIsFilled() {
+        this.land((x, z) -> 0);
+        go(this.house(-3, 0), by(FAR, 0, 0), false);
+        assertColumn(2, 2, 0, GRASS, DIRT, DIRT, STONE);
+    }
+
+    /** Large enough for the middle to be far from all that is known. */
+    @Test
+    void aLargeHoleIsFilledToo() {
+        for (int x = -6; x < 40; x++)
+            for (int z = -6; z < 40; z++)
+                for (int y = 30; y <= 60 + x / 8; y++)
+                    ground.set(new Cell(x, y, z), DIRT);
+        Set<Cell> all = new HashSet<>();
+        for (int x = 0; x < 34; x++)
+            for (int z = 0; z < 34; z++)
+                for (int y = 55; y <= 66; y++)
+                    all.add(new Cell(x, y, z));
+        go(all, by(0, 40, 0), false);
+        for (int x = 0; x < 34; x++)
+            for (int z = 0; z < 34; z++)
+                assertTrue(Math.abs(this.heightAt(x, z) - (60 + x / 8)) <= 1,
+                        "At " + x + " " + z + ": " + this.heightAt(x, z));
+    }
+
+    private int heightAt(int x, int z) {
+        for (int y = 80; y > 30; y--)
+            if (ground.get(new Cell(x, y, z)).equals(DIRT))
+                return y;
+        throw new AssertionError("No ground at " + x + " " + z);
+    }
+
+    @Test
+    void theLandIsReadThreeBlocksAround() {
+        Set<Column> around = Landscape.around(Set.of(new Column(5, 5), new Column(6, 5)));
+        assertEquals(8 * 7 - 2, around.size());
+        assertTrue(around.contains(new Column(2, 2)) && around.contains(new Column(9, 8)));
+    }
+
+    @Test
+    void aPathTellsHowHighTheGroundIs() {
+        this.land((x, z) -> 0);
+        for (int x = -3; x < 8; x++)
+            for (int z = -3; z < 8; z++)
+                ground.set(new Cell(x, 0, z), z == 7 ? SAND : PATH);
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        assertColumn(0, 0, 1, Piece.AIR, SAND, DIRT);
+        assertColumn(4, 4, 1, Piece.AIR, SAND, DIRT);
+    }
+
+    @Test
+    void theNeighboursAndTheFlowersAreNotTheGround() {
+        this.land((x, z) -> 0);
+        for (int z = -3; z < 8; z++) {
+            // A stone wall on a floor, and flowers
+            ground.set(new Cell(-1, 0, z), PLANKS);
+            ground.set(new Cell(-1, 1, z), STONE);
+            ground.set(new Cell(-1, 2, z), PLANKS);
+            ground.set(new Cell(5, 1, z), FLOWER);
+        }
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        for (int x = 0; x < 5; x++)
+            assertColumn(x, 2, 1, Piece.AIR, GRASS, DIRT);
+    }
+
+    @Test
+    void theNearestGroundIsTheModel() {
+        this.land((x, z) -> 0);
+        for (int z = -8; z <= 12; z++)
+            for (int x = 3; x < 12; x++)
+                ground.set(new Cell(x, 0, z), SAND);
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        assertColumn(0, 2, 0, GRASS);
+        assertColumn(4, 2, 0, SAND);
+    }
+
+    @Test
+    void grassUnderSnowIsBareWithoutIt() {
+        this.land((x, z) -> 0);
+        for (int x = -8; x < 12; x++)
+            for (int z = -8; z <= 12; z++)
+                ground.set(new Cell(x, 0, z), Piece.of("snowy grass"));
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        assertColumn(2, 2, 0, GRASS);
+    }
+
+    @Test
+    void withoutLandAroundNothingIsMadeUp() {
+        Set<Cell> house = this.house(0, 3);
+        go(house, by(FAR, 0, 0), false);
+        house.forEach(cell -> assertEquals(Piece.AIR, ground.get(cell)));
+    }
+
+    @Test
+    void aBuildingWhichMovesALittleKeepsItsRooms() {
+        this.land((x, z) -> 0);
+        go(this.house(-4, 5), by(1, 0, 0), false);
+        assertColumn(0, 2, 0, GRASS, DIRT, DIRT, STONE, STONE);
+        for (int y = -3; y < 5; y++)
+            assertEquals(Piece.AIR, ground.get(new Cell(3, y, 2)), "The room is full");
+        // Moved up, what is left under it is out of the light
+        ground.pieces.clear();
+        this.land((x, z) -> 0);
+        go(this.house(-1, 3), by(0, 1, 0), false);
+        assertColumn(2, 2, 0, PLANKS, DIRT);
+    }
+
+    @Test
+    void theGroundHoldsItUp() {
+        this.land((x, z) -> x < FAR + 2 ? 0 : -5);
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        assertColumn(FAR + 1, 2, 0, PLANKS, DIRT);
+        assertColumn(FAR + 2, 2, 0, PLANKS, DIRT, DIRT, DIRT, DIRT, GRASS);
+        assertEquals(Piece.AIR, ground.get(new Cell(FAR + 5, -1, 2)));
+    }
+
+    @Test
+    void aCopyLeavesItsGroundAndIsHeldUpToo() {
+        this.land((x, z) -> x < 12 ? 0 : -3);
+        Set<Cell> house = this.house(0, 3);
+        ChangeSet<Piece> changes = go(house, by(FAR, 0, 0), true);
+        assertTrue(changes.changes().keySet().stream().allMatch(cell -> cell.x() >= FAR));
+        assertColumn(FAR, 0, 0, PLANKS, DIRT, DIRT, GRASS);
+    }
+
+    @Test
+    void theEdgeOfARoofHasNoPillar() {
+        this.land((x, z) -> x < 12 ? 0 : -3);
+        Set<Cell> house = this.house(1, 4);
+        Cell edge = new Cell(5, 4, 2);
+        ground.set(edge, PLANKS);
+        house.add(edge);
+        go(house, by(FAR, 0, 0), false);
+        assertColumn(FAR + 4, 2, 1, PLANKS, DIRT, DIRT, DIRT, GRASS);
+        assertColumn(FAR + 5, 2, 4, PLANKS, Piece.AIR, Piece.AIR);
+        assertEquals(GRASS, ground.get(new Cell(FAR + 5, -3, 2)));
+    }
+
+    @Test
+    void overADeepPlaceItStaysInTheAir() {
+        this.land((x, z) -> x < 12 ? 0 : -14);
+        go(this.house(0, 3), by(FAR, 0, 0), false);
+        assertColumn(FAR, 0, 0, PLANKS, Piece.AIR);
+        ground.pieces.clear();
+        this.land((x, z) -> x < 12 ? 0 : -14);
+        go(this.house(0, 3), by(FAR, -1, 0), false);
+        assertColumn(FAR, 0, -1, PLANKS, DIRT);
+    }
+
+    @Test
+    void onAFloorItIsHeldUpByTheLandItComesFrom() {
+        this.land((x, z) -> x < 12 ? 0 : -40);
+        for (int x = FAR; x < FAR + 5; x++)
+            for (int z = 0; z < 5; z++)
+                ground.set(new Cell(x, -3, z), PLANKS);
+        go(this.house(1, 4), by(FAR, 0, 0), false);
+        assertColumn(FAR, 0, 1, PLANKS, DIRT, DIRT, DIRT, PLANKS);
+    }
+
+    @Test
+    void whatDoesNotMoveChangesNothing() {
+        this.land((x, z) -> 0);
+        Set<Cell> house = this.house(-2, 3);
+        assertTrue(go(house, Motion.NONE, false).changes().isEmpty());
+        assertTrue(go(house, Motion.NONE, true).changes().isEmpty());
+    }
+
+    @Property(tries = 200)
+    void theWorldComesBack(@ForAll("motions") Motion motion, @ForAll boolean isCopy,
+            @ForAll("steepness") int steepness) {
+        ground.pieces.clear();
+        this.land((x, z) -> Math.floorDiv(x * steepness + z, 6));
+        Set<Cell> house = this.house(-2, 4);
+        Map<Cell, Piece> before = ground.copy();
+        ChangeSet<Piece> done = go(house, motion, isCopy);
+        Set<Cell> arrivals = new HashSet<>();
+        house.forEach(cell -> arrivals.add(motion.apply(cell, Cell.ZERO)));
+        done.changes().forEach((cell, change) -> {
+            // Everything else which changes is ground, right under the building
+            if (!house.contains(cell) && !arrivals.contains(cell)) {
+                assertTrue(LAND.contains(change.after()), "At " + cell + ": " + change);
+                assertTrue(SOIL.isOpen(change.before()), "At " + cell + ": " + change);
+            }
+        });
+        // The building is whole
+        for (Cell cell : house)
+            if (before.containsKey(cell))
+                assertEquals("planks", ground.get(motion.apply(cell, Cell.ZERO)).name());
+        ground.apply(done.undone(Piece.PALETTE, ground::get));
+        assertEquals(before, ground.copy());
+    }
+
+    @Provide
+    Arbitrary<Motion> motions() {
+        Arbitrary<Cell> shift = Combinators.combine(Arbitraries.integers().between(-3, 20),
+                Arbitraries.integers().between(-4, 6), Arbitraries.integers().between(-3, 3)).as(Cell::new);
+        return Combinators.combine(Arbitraries.integers().between(0, 3), Arbitraries.of(true, false), shift)
+                .as(Motion::new);
+    }
+
+    @Provide
+    Arbitrary<Integer> steepness() {
+        return Arbitraries.integers().between(-3, 3);
+    }
+}
