@@ -12,6 +12,7 @@ import io.github.quentingimenez.cromlech.project.OutlineStyle;
 import io.github.quentingimenez.cromlech.project.PlayerSettings;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ProjectStore;
+import io.github.quentingimenez.cromlech.tool.Carrying;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.HashMap;
@@ -124,6 +125,8 @@ public final class Workshop {
         session.shown = null;
         session.heldPoint = Session.NOTHING_HELD;
         this.setShown(player, true);
+        if (server.getPlayerList().getPlayer(player) instanceof ServerPlayer online)
+            Carrying.letGo(online);
         this.redraw(player);
         return project;
     }
@@ -133,6 +136,7 @@ public final class Workshop {
         this.checkEdit(actor, project);
         List<ServerPlayer> watching = this.watching(name);
         this.store().remove(name);
+        watching.forEach(Carrying::letGo);
         watching.forEach(player -> this.redraw(player.getUUID()));
     }
 
@@ -144,16 +148,22 @@ public final class Workshop {
     public Project edit(Actor actor, String name, Edit edit) throws Refusal {
         Project project = this.get(actor, name);
         this.checkEdit(actor, project);
-        return this.replace(project, edit.apply(project), null);
+        return this.replace(project, edit.apply(project), null, null);
     }
 
-    private Project replace(Project project, Project changed, @Nullable Plan known) {
+    /**
+     * @param pushing
+     *            who does it with the wheel, and goes on
+     */
+    private Project replace(Project project, Project changed, @Nullable Plan known, @Nullable ServerPlayer pushing) {
         if (changed.equals(project))
             return project;
         this.store().put(changed);
         for (ServerPlayer player : this.watching(project.name())) {
             Session session = this.session(player.getUUID());
             session.shown = null;
+            if (player != pushing)
+                Carrying.letGo(player);
             if (session.heldPoint >= changed.points().size())
                 session.heldPoint = Session.NOTHING_HELD;
             this.redraw(player.getUUID(), known);
@@ -163,12 +173,14 @@ public final class Workshop {
 
     /** After the world changed: the project is where its building is, and nobody looks at a preview any more. */
     public void follow(Project from, Project to) {
-        for (ServerPlayer player : this.watching(from.name()))
+        for (ServerPlayer player : this.watching(from.name())) {
+            Carrying.letGo(player);
             this.session(player.getUUID()).mode = PreviewMode.BEFORE;
+        }
         if (!from.equals(this.store().get(from.name())) || from.equals(to))
             this.watching(from.name()).forEach(player -> this.redraw(player.getUUID()));
         else
-            this.replace(from, to, null);
+            this.replace(from, to, null, null);
     }
 
     /** What the player saw is what will be done: otherwise they see it again first. */
@@ -259,7 +271,7 @@ public final class Workshop {
                 : Edit.move(by, project.isCopy());
         Project changed = edit.apply(project);
         // A refusal comes before any change: the preview would otherwise go back to before
-        return this.replace(project, changed, this.plan(changed));
+        return this.replace(project, changed, this.plan(changed), player);
     }
 
     /** Undoes what was pushed. */
@@ -313,6 +325,7 @@ public final class Workshop {
     }
 
     public void hide(ServerPlayer player) {
+        Carrying.letGo(player);
         Session session = this.session(player.getUUID());
         session.mode = PreviewMode.BEFORE;
         this.setShown(player.getUUID(), false);
@@ -346,6 +359,8 @@ public final class Workshop {
         Project project = settings.project().map(this.store()::get).orElse(null);
         if (!settings.isShown() || project == null || !Actor.of(player).canSee(project)
                 || !project.dimension().equals(player.level().dimension())) {
+            // Otherwise the clicks of the wand would still be for a building which is not seen
+            session.mode = PreviewMode.BEFORE;
             Previews.clear(player);
             return;
         }
@@ -356,6 +371,7 @@ public final class Workshop {
                 plan = this.plan(project);
         } catch (Refusal unfinished) {
             // Not enough points yet: they are drawn alone
+            Carrying.letGo(player);
             session.mode = PreviewMode.BEFORE;
             session.isTooFar = unfinished.getKey().equals(Selection.NOT_LOADED);
         }
@@ -368,6 +384,7 @@ public final class Workshop {
     public void tick() {
         for (ServerPlayer player : server.getPlayerList().getPlayers())
             if (Previews.isCovered(player) && !player.getAbilities().mayfly) {
+                Carrying.letGo(player);
                 this.session(player.getUUID()).mode = PreviewMode.BEFORE;
                 this.redraw(player.getUUID());
             } else if (this.session(player.getUUID()).isTooFar)
@@ -377,6 +394,8 @@ public final class Workshop {
     /** The player has another world around them: nothing drawn before is left. */
     public void arrive(ServerPlayer player) {
         Previews.forget(player);
+        // The hotbar was sent again too
+        Carrying.letGo(player);
         this.session(player.getUUID()).mode = PreviewMode.BEFORE;
         this.redraw(player.getUUID());
     }

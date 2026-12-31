@@ -81,6 +81,7 @@
   "cromlech.carry.building": "Bâtiment pris. Molette : pousser où vous regardez, clic droit : poser, clic gauche : annuler",
   "cromlech.carry.put": "Posé ici",
   "cromlech.carry.back": "Remis où il était",
+  "cromlech.carry.ended": "Lâché : la molette choisit de nouveau vos objets",
   "cromlech.refusal.no_block_there": "Il n'y a pas de bloc ici",
   "cromlech.refusal.only_before": "Les points et les blocs se choisissent en vue « avant » : touche F",
   "cromlech.report.blocks": "Blocs : %s ajoutés, %s supprimés, %s remplacés",

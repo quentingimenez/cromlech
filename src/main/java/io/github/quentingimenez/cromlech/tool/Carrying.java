@@ -23,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * What a player took with the wand, and pushes with the wheel. The server is only told about the wheel when it changes
  * the slot in the hand: meanwhile, the hotbar of the player shows a wand everywhere and the real slot stays the same.
+ * It is over as soon as anything else changes the project or the view.
  */
 public final class Carrying {
     private static final Map<UUID, Carrying> ALL = new HashMap<>();
@@ -94,6 +95,14 @@ public final class Carrying {
         player.connection.send(new ClientboundSetHeldSlotPacket(player.getInventory().getSelectedSlot()));
     }
 
+    /** What the player pushes, or how they see it, was changed by something else than the wheel. */
+    public static void letGo(ServerPlayer player) {
+        if (!isCarrying(player))
+            return;
+        stop(player);
+        player.sendOverlayMessage(Component.translatable("cromlech.carry.ended").withStyle(ChatFormatting.YELLOW));
+    }
+
     static void forget(ServerPlayer player) {
         ALL.remove(player.getUUID());
     }
@@ -126,7 +135,7 @@ public final class Carrying {
         if (carrying == null)
             return;
         if (!Wand.isHeldBy(player)) {
-            stop(player);
+            letGo(player);
             return;
         }
         int now = player.level().getServer().getTickCount();
