@@ -77,7 +77,11 @@ public final class History {
     }
 
     int nextNumber() {
-        return entries.keySet().stream().mapToInt(number -> number).max().orElse(0) + 1;
+        int number = entries.keySet().stream().mapToInt(one -> one).max().orElse(0) + 1;
+        // Nothing is written over a file which cannot be read
+        while (Files.exists(this.file(number, true)) || Files.exists(this.file(number, false)))
+            number++;
+        return number;
     }
 
     int nextStep() {
@@ -97,9 +101,17 @@ public final class History {
     }
 
     Saved read(int number, HolderLookup.Provider registries) throws IOException {
+        return Saved.read(this.readTag(number), registries);
+    }
+
+    private CompoundTag readTag(int number) throws IOException {
         Path open = this.file(number, true);
-        Path file = Files.exists(open) ? open : this.file(number, false);
-        return Saved.read(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap()), registries);
+        try {
+            return NbtIo.readCompressed(Files.exists(open) ? open : this.file(number, false),
+                    NbtAccounter.unlimitedHeap());
+        } catch (RuntimeException broken) {
+            throw new IOException("Not a file of the game", broken);
+        }
     }
 
     /** Once this returns, the change can be finished whatever happens. */
