@@ -10,6 +10,7 @@ import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
 import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ProjectStore;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Mark;
 import java.io.IOException;
@@ -34,6 +35,7 @@ import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagParser;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.world.entity.Entity;
@@ -509,6 +511,30 @@ public class Stage5GameTest {
                 throw helper.assertionException(Component.literal("No projects on the disk"));
             }
         });
+    }
+
+    /** A crash or a full disk during the write would leave half of the only copy: every project would be lost. */
+    @GameTest
+    public void theProjectsAreNeverHalfWritten(GameTestHelper helper) throws IOException {
+        MinecraftServer server = helper.getLevel().getServer();
+        Path projects = server.getWorldPath(LevelResource.DATA).resolve("cromlech").resolve("projects.dat");
+        Path same = projects.resolveSibling("same.dat");
+        ProjectStore.of(server).setDirty();
+        server.getDataStorage().saveAndJoin();
+        // Another name of the same place on the disk: it changes when the file is written over
+        Files.createLink(same, projects);
+        try {
+            byte[] before = Files.readAllBytes(same);
+            helper.setBlock(ONE, Blocks.STONE);
+            Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+            server.getDataStorage().saveAndJoin();
+            helper.assertFalse(Arrays.equals(before, Files.readAllBytes(projects)), "The new project is not written");
+            helper.assertTrue(Arrays.equals(before, Files.readAllBytes(same)), "The only copy is written over");
+            Viewer.leave(viewer);
+        } finally {
+            Files.delete(same);
+        }
+        helper.succeed();
     }
 
     /** The game believes that it wrote a chunk without entities, and the write failed: the old frame is still there. */

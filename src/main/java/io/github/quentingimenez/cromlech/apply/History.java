@@ -4,13 +4,11 @@
 package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.project.SafeFile;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -122,15 +120,7 @@ public final class History {
     /** Once this returns, the change can be finished whatever happens. */
     void write(Saved saved) throws IOException {
         Files.createDirectories(folder);
-        Path file = this.file(saved.entry().number(), true);
-        Path unfinished = folder.resolve(saved.entry().number() + ".tmp");
-        try (OutputStream out = Files.newOutputStream(unfinished)) {
-            NbtIo.writeCompressed(saved.write(), out);
-        }
-        try (FileChannel channel = FileChannel.open(unfinished, StandardOpenOption.WRITE)) {
-            channel.force(true);
-        }
-        Files.move(unfinished, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        SafeFile.write(saved.write(), this.file(saved.entry().number(), true));
         entries.put(saved.entry().number(), saved.entry());
     }
 
