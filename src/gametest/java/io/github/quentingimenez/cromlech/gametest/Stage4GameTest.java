@@ -78,6 +78,52 @@ public class Stage4GameTest {
     }
 
     @GameTest
+    public void aBucketStaysFullInFrontOfAPreview(GameTestHelper helper) {
+        helper.setBlock(LOW, Blocks.STONE);
+        helper.setBlock(LOW.above(), Blocks.STONE);
+        Viewer viewer = moved(helper);
+        useDown(viewer, LOW.above(2).east(EAST), Items.WATER_BUCKET);
+        helper.assertBlockPresent(Blocks.AIR, LOW.east(EAST));
+        helper.assertTrue(viewer.told().contains("cromlech.only_a_preview"), "Not told why");
+        useDown(viewer, LOW.above(2), Items.WATER_BUCKET);
+        helper.assertBlockPresent(Blocks.AIR, LOW.above(2));
+
+        // Beside the preview, and once it is hidden
+        useDown(viewer, new BlockPos(6, 2, 1), Items.WATER_BUCKET);
+        helper.assertBlockPresent(Blocks.WATER, new BlockPos(6, 1, 1));
+        helper.setBlock(new BlockPos(6, 1, 1), Blocks.AIR);
+        look(viewer, PreviewMode.BEFORE);
+        useDown(viewer, LOW.above(2), Items.WATER_BUCKET);
+        helper.assertBlockPresent(Blocks.WATER, LOW.above(2));
+        helper.setBlock(LOW.above(2), Blocks.AIR);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The ground can be clicked around a thin block which is not there. */
+    @GameTest
+    public void nothingIsPlacedInsideAPreview(GameTestHelper helper) {
+        helper.setBlock(LOW, Blocks.OAK_FENCE);
+        helper.setBlock(LOW.above(), Blocks.OAK_FENCE);
+        Viewer viewer = moved(helper);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(5, 1, 3))));
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DIRT));
+        place(viewer, GROUND);
+        helper.assertBlockPresent(Blocks.AIR, GROUND.above());
+        place(viewer, GROUND.east());
+        helper.assertBlockPresent(Blocks.DIRT, GROUND.east().above());
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private static void place(Viewer viewer, BlockPos ground) {
+        BlockPos pos = viewer.helper.absolutePos(ground);
+        viewer.player.gameMode.useItemOn(viewer.player, viewer.level(), viewer.player.getMainHandItem(),
+                InteractionHand.MAIN_HAND,
+                new BlockHitResult(Vec3.atCenterOf(pos).add(0.4, 0.5, 0.4), Direction.UP, pos, false));
+    }
+
+    @GameTest
     public void aBundleHidesNothingLess(GameTestHelper helper) {
         helper.setBlock(LOW, Blocks.STONE);
         Viewer viewer = moved(helper);

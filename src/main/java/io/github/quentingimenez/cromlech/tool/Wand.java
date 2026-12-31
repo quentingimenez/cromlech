@@ -25,7 +25,6 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.server.level.ServerPlayer;
@@ -33,11 +32,12 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
-import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import org.jetbrains.annotations.Nullable;
 
 /** The tool to choose blocks with. It is an item of the game with a mark: without the mod it is only a rod. */
@@ -60,13 +60,19 @@ public final class Wand {
 
     public static void initialize() {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-            if (!isHeldBy(player))
-                return protect(player, hit.getBlockPos());
-            return hand == InteractionHand.MAIN_HAND ? use(player, hit.getBlockPos()) : keepOtherHand(player);
+            if (isHeldBy(player))
+                return hand == InteractionHand.MAIN_HAND ? use(player, hit.getBlockPos()) : keepOtherHand(player);
+            // Around a thin block of the preview, a click on the ground puts a block inside the preview
+            if (player.getItemInHand(hand).getItem() instanceof BlockItem) {
+                BlockPos placed = new BlockPlaceContext(player, hand, player.getItemInHand(hand), hit).getClickedPos();
+                if (protect(player, placed) == InteractionResult.FAIL)
+                    return InteractionResult.FAIL;
+            }
+            return protect(player, hit.getBlockPos());
         });
         UseItemCallback.EVENT.register((player, level, hand) -> {
             if (!isHeldBy(player))
-                return InteractionResult.PASS;
+                return protectInFrontOf(player, hand);
             return hand == InteractionHand.MAIN_HAND ? use(player, null) : keepOtherHand(player);
         });
         // Whoever is in front of the wand is not touched: it is a click in the air
@@ -251,6 +257,20 @@ public final class Wand {
     private static InteractionResult protect(Player clicking, BlockPos pos) {
         if (!(clicking instanceof ServerPlayer player) || !Previews.hides(player, pos))
             return InteractionResult.PASS;
+        return refuse(player);
+    }
+
+    /** A bucket looks for a block by itself, among the real ones. */
+    private static InteractionResult protectInFrontOf(Player clicking, InteractionHand hand) {
+        if (!(clicking instanceof ServerPlayer player) || !Previews.hidesInFrontOf(player))
+            return InteractionResult.PASS;
+        // The game of the player already used the item
+        int slot = hand == InteractionHand.MAIN_HAND ? player.getInventory().getSelectedSlot() : Inventory.SLOT_OFFHAND;
+        player.connection.send(new ClientboundSetPlayerInventoryPacket(slot, player.getItemInHand(hand).copy()));
+        return refuse(player);
+    }
+
+    private static InteractionResult refuse(ServerPlayer player) {
         player.sendOverlayMessage(Component.translatable("cromlech.only_a_preview").withStyle(ChatFormatting.RED));
         return InteractionResult.FAIL;
     }
