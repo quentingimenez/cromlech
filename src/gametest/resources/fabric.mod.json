@@ -16,6 +16,7 @@
       "io.github.quentingimenez.cromlech.apply.MachineGameTest",
       "io.github.quentingimenez.cromlech.apply.Stage5GameTest",
       "io.github.quentingimenez.cromlech.apply.Stage6GameTest",
+      "io.github.quentingimenez.cromlech.apply.StillGameTest",
       "io.github.quentingimenez.cromlech.gametest.CommandGameTest",
       "io.github.quentingimenez.cromlech.gametest.PreviewGameTest",
       "io.github.quentingimenez.cromlech.gametest.ProjectGameTest",

@@ -4,16 +4,19 @@
 package io.github.quentingimenez.cromlech.world;
 
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 
 /**
  * Where a large change is read and written little by little: nothing may move there meanwhile, or an item would be lost
@@ -29,7 +32,8 @@ public final class Frozen {
     private static final int RADIUS_WITH_ENTITIES = 2;
     /** Well before the game forgets that they are wanted. */
     private static final int TICKS_BETWEEN_TICKETS = 100;
-    private static final List<Frozen> ZONES = new ArrayList<>();
+    // The game of a player who plays alone asks too, from its own thread
+    private static final List<Frozen> ZONES = new CopyOnWriteArrayList<>();
     private static boolean isOurs = false;
 
     private final ServerLevel level;
@@ -38,6 +42,8 @@ public final class Frozen {
     private final LongOpenHashSet closed = new LongOpenHashSet();
     /** And those next to them. */
     private final LongOpenHashSet still = new LongOpenHashSet();
+    /** The blocks which would have been told that one next to them changed. */
+    private final Map<BlockPos, Block> untold = new LinkedHashMap<>();
 
     public Frozen(ServerLevel level) {
         this.level = level;
@@ -71,6 +77,11 @@ public final class Frozen {
     /** Everything goes on where it was. */
     public void melt() {
         ZONES.remove(this);
+        untold.forEach((pos, changed) -> {
+            if (level.isLoaded(pos))
+                level.neighborChanged(pos, changed, null);
+        });
+        untold.clear();
     }
 
     public static boolean holds(Level level, long chunk) {
@@ -95,6 +106,16 @@ public final class Frozen {
             if (zone.level == level && zone.closed.contains(ChunkPos.pack(pos)))
                 return true;
         return false;
+    }
+
+    /** Whether a block is only told at the end that one next to it changed: it could not do anything now. */
+    public static boolean tellsLater(Level level, BlockPos pos, Block changed) {
+        if (!refuses(level, pos))
+            return false;
+        for (Frozen zone : ZONES)
+            if (zone.level == level && zone.closed.contains(ChunkPos.pack(pos)))
+                zone.untold.put(pos.immutable(), changed);
+        return true;
     }
 
     /** Only what is done here may change the blocks. */

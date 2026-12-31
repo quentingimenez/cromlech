@@ -1,0 +1,117 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.apply;
+
+import io.github.quentingimenez.cromlech.apply.LargeGameTest.Site;
+import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.world.Frozen;
+import java.util.List;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.PrimedTnt;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/** Around the place where a large change is under way, and what players do there meanwhile. */
+public class StillGameTest {
+    private static final BlockPos BY = LargeGameTest.BY;
+
+    /** The last block to the west which nobody may change: the next one is only still. */
+    private static BlockPos edge(Site site, int y, int z) {
+        BlockPos.MutableBlockPos pos = site.at(new BlockPos(0, y, z)).mutable();
+        while (Frozen.refuses(site.level, pos.west()))
+            pos.move(Direction.WEST);
+        site.helper.assertTrue(Frozen.holds(site.level, pos.west()), "Nothing is still around");
+        return pos.immutable();
+    }
+
+    private static Site thenStart(Site site) {
+        return site.then(() -> {
+            site.viewer.edit(Edit.move(BY, false));
+            site.viewer.can(() -> site.works().request(site.viewer.player, Order.Kind.APPLY, null));
+            site.slowDown();
+        });
+    }
+
+    private static Site thenEndTheWork(Site site) {
+        return site.thenWait("work", () -> !site.works().isBusy(site.viewer.player));
+    }
+
+    /** The game drops the block, then takes it away: refused, it would be there twice. */
+    @GameTest(maxTicks = 8000)
+    public void whatExplodesNextToItDoublesNothing(GameTestHelper helper) {
+        Site site = new Site(helper);
+        BlockPos box = new BlockPos(-16, 8, 5);
+        site.then(() -> {
+            site.set(box, Blocks.SHULKER_BOX.defaultBlockState());
+            ((Container) site.level.getBlockEntity(site.at(box))).setItem(0, new ItemStack(Items.DIAMOND, 5));
+        });
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            helper.assertTrue(edge(site, 8, 5).equals(site.at(box)), "Not at the edge: " + edge(site, 8, 5));
+            Vec3 next = Vec3.atCenterOf(site.at(box).west(2));
+            site.set(box.west(), Blocks.GLASS.defaultBlockState());
+            site.level.explode(null, next.x, next.y, next.z, 4, Level.ExplosionInteraction.TNT);
+            helper.assertTrue(site.level.getBlockState(site.at(box.west())).isAir(), "Nothing exploded");
+            helper.assertTrue(site.level.getBlockEntity(site.at(box)) instanceof Container there
+                    && there.countItem(Items.DIAMOND) == 5, "The box is gone");
+            helper.assertTrue(site.items().stream().noneMatch(item -> item.getItem().is(Items.SHULKER_BOX)),
+                    "It is there twice");
+        });
+        thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
+    }
+
+    @GameTest(maxTicks = 8000)
+    public void whatLosesItsWallIsNotDoubled(GameTestHelper helper) {
+        Site site = new Site(helper);
+        BlockPos torch = new BlockPos(-16, 8, 5);
+        site.then(() -> {
+            site.set(torch.west(), Blocks.STONE.defaultBlockState());
+            site.set(torch, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.EAST));
+        });
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            site.set(torch.west(), Blocks.AIR.defaultBlockState());
+            boolean isThere = site.level.getBlockState(site.at(torch)).is(Blocks.WALL_TORCH);
+            helper.assertTrue(isThere == site.items().stream().noneMatch(item -> item.getItem().is(Items.TORCH)),
+                    "On the wall and on the ground");
+        });
+        thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
+    }
+
+    /** What is told to a block from outside waits, and is not forgotten. */
+    @GameTest(maxTicks = 8000)
+    public void aSignalFromOutsideWaits(GameTestHelper helper) {
+        Site site = new Site(helper);
+        BlockPos tnt = new BlockPos(-16, 8, 5);
+        BlockPos lamp = new BlockPos(-16, 8, 9);
+        site.then(() -> {
+            site.set(tnt, Blocks.TNT.defaultBlockState());
+            site.set(lamp, Blocks.REDSTONE_LAMP.defaultBlockState());
+        });
+        AABB around = new AABB(site.at(tnt)).inflate(5);
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            site.set(tnt.west(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+            site.set(lamp.west(), Blocks.REDSTONE_BLOCK.defaultBlockState());
+            helper.assertTrue(site.level.getBlockState(site.at(tnt)).is(Blocks.TNT), "It is gone");
+            helper.assertTrue(site.level.getEntitiesOfClass(PrimedTnt.class, around).isEmpty(), "It is there twice");
+        });
+        thenEndTheWork(site).then(() -> {
+            List<PrimedTnt> lit = site.level.getEntitiesOfClass(PrimedTnt.class, around);
+            lit.forEach(PrimedTnt::discard);
+            site.isMoved(true);
+            helper.assertTrue(site.level.getBlockState(site.at(lamp)).getValue(BlockStateProperties.LIT),
+                    "The lamp was never told");
+            helper.assertTrue(lit.size() == 1 && site.level.getBlockState(site.at(tnt)).isAir(),
+                    "Lit: " + lit.size() + ", " + site.level.getBlockState(site.at(tnt)));
+        }).thenEnd();
+    }
+}
