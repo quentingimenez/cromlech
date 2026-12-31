@@ -260,13 +260,22 @@ final class Job {
                 outside.put(one.getUUID(), one.position());
                 continue;
             }
-            Vec3 back = outside.getOrDefault(one.getUUID(),
-                    new Vec3(one.getX(), Report.box(order.space()).maxY, one.getZ()));
+            Vec3 known = outside.get(one.getUUID());
+            Vec3 back = known == null ? above(one, Report.box(order.space()).maxY) : known;
             one.stopRiding();
             one.teleportTo(back.x, back.y, back.z);
             one.resetFallDistance();
             one.sendOverlayMessage(Component.translatable("cromlech.work.still").withStyle(ChatFormatting.GOLD));
         }
+    }
+
+    /** The first place with room for a player: right on top of a cellar, there is the ground. */
+    private static Vec3 above(ServerPlayer player, double top) {
+        double y = top;
+        while (y <= player.level().getMaxY()
+                && !player.level().noCollision(player, player.getBoundingBox().move(0, y - player.getY(), 0)))
+            y++;
+        return new Vec3(player.getX(), y, player.getZ());
     }
 
     // --- To stop
