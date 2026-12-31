@@ -178,6 +178,7 @@ Regarder un projet qu'on partage avec vous ne demande aucune permission.
 # Pour les développeurs
 
 Java 25, Fabric avec les noms de Mojang, et [Polymer](https://github.com/Patbox/polymer).
+La suite prévue et les choix déjà faits sont dans la [feuille de route](ROADMAP.md) (en anglais).
 
 | Commande | Ce qu'elle fait |
 |:--|:--|
