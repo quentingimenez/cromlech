@@ -179,6 +179,22 @@ public class Stage4GameTest {
         helper.succeed();
     }
 
+    /** The whole chunk again, like when the player comes back from far away. */
+    @GameTest
+    public void aChunkSentAgainKeepsThePreview(GameTestHelper helper) {
+        helper.setBlock(LOW, Blocks.STONE);
+        Viewer viewer = moved(helper);
+        viewer.forgetPackets();
+        BlockPos hidden = helper.absolutePos(LOW);
+        viewer.player.connection.send(new ClientboundLevelChunkWithLightPacket(helper.getLevel().getChunkAt(hidden),
+                helper.getLevel().getLightEngine(), null, null));
+        List<Packet<?>> packets = viewer.packets();
+        helper.assertTrue(packets.getFirst() instanceof ClientboundLevelChunkWithLightPacket, "No chunk first");
+        helper.assertTrue(packets.size() > 1, "Nothing covers the chunk");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     /** With another mod, somebody may fly in survival mode. */
     @GameTest
     public void whoeverFliesGoesThroughHiddenWalls(GameTestHelper helper) {
@@ -229,6 +245,44 @@ public class Stage4GameTest {
         }).min().orElseThrow();
         helper.assertTrue(best < 100, best + " ms each second");
         Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** What is covered in one world is not in the next one. */
+    @GameTest
+    public void anotherWorldIsNotCovered(GameTestHelper helper) {
+        helper.setBlock(LOW, Blocks.STONE);
+        Viewer viewer = moved(helper);
+        ServerLevel here = helper.getLevel();
+        PlayerList players = here.getServer().getPlayerList();
+        Vec3 place = viewer.player.position();
+        players.respawn(viewer.player, false, Entity.RemovalReason.KILLED);
+        ServerPlayer again = players.getPlayer(viewer.player.getUUID());
+        helper.assertFalse(Previews.isCovered(again), "Still covered after dying");
+        helper.assertTrue(Previews.countDrawn(again) > 0, "No outline after dying");
+
+        again.setGameMode(GameType.CREATIVE);
+        viewer.can(() -> {
+            viewer.workshop().look(again, PreviewMode.AFTER);
+            return null;
+        });
+        helper.assertTrue(Previews.isCovered(again), "Not covered again");
+        viewer.forgetPackets();
+        again.teleportTo(here.getServer().getLevel(Level.NETHER), 0, 100, 0, EnumSet.noneOf(Relative.class), 0, 0,
+                true);
+        helper.assertFalse(Previews.isCovered(again), "Covered in the Nether");
+        // Giving the real blocks back would put them in the wrong world
+        helper.assertFalse(viewer.packets().stream().anyMatch(ClientboundSectionBlocksUpdatePacket.class::isInstance),
+                "Told in the Nether about the blocks of the other world");
+        helper.assertTrue(Previews.countDrawn(again) == 0, "Outlines in the Nether");
+        again.teleportTo(here, place.x, place.y, place.z, EnumSet.noneOf(Relative.class), 0, 0, true);
+        helper.assertTrue(Previews.countDrawn(again) > 0, "No outline once back");
+
+        for (Project project : List.copyOf(viewer.workshop().store().all()))
+            if (project.owner().equals(again.getUUID()))
+                viewer.workshop().store().remove(project.name());
+        viewer.deop();
+        players.remove(again);
         helper.succeed();
     }
 }
