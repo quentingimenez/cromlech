@@ -1,6 +1,6 @@
 name: Clients
 
-# Plays in the two games the players have. Slow: for a release, when these files change, and every night.
+# Plays in the two games the players have. Slow: for a release, when what the players see can change, and every night.
 on:
   pull_request:
     paths:
@@ -12,7 +12,7 @@ on:
       - src/gametest/java/**/*Scenario*.java
       - src/gametest/java/**/HorizonTest.java
       - src/gametest/java/**/CrashTest.java
-      - src/main/java/**/apply/**
+      - src/main/**
   # The launcher of Horizon gives each new build to the players: one can break a preview with no change here.
   # In the night of Europe, before anybody looks at the runs.
   schedule:
