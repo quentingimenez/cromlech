@@ -76,11 +76,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Kills the server while it changes the world, nine starts in a row
+  # Kills the server while it changes the world, start after start
   crash:
-    name: Crash
+    name: Crash (${{ matrix.crashes }})
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        crashes: [small, large]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -94,4 +98,4 @@ jobs:
             *.gradle
             gradle.properties
             gradle/wrapper/gradle-wrapper.properties
-      - run: ./gradlew --no-daemon runCrash
+      - run: ./gradlew --no-daemon runCrash -Pcrashes=${{ matrix.crashes }}

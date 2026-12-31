@@ -28,7 +28,7 @@ loom.runs {
 		server()
 		source sourceSets.gametest
 		runDir "build/run/crash"
-		property "cromlech.crash", "true"
+		property "cromlech.crash", providers.gradleProperty("crashes").getOrElse("all")
 		programArgs "nogui"
 	}
 	clientGameTest {
@@ -84,7 +84,10 @@ tasks.named("runClientGameTest") { mustRunAfter "runHorizon" }
 
 // Each start checks what the kill before left, then is killed in turn
 def crashRun = file("build/run/crash")
-def starts = 9
+// Each part takes some minutes: they can be played at the same time, in two copies
+def crashes = providers.gradleProperty("crashes").getOrElse("all")
+// One for each time it is killed, and a last one to look
+def starts = [small: 9, large: 10, all: 18][crashes]
 tasks.named("runCrash") {
 	description = "Kills the server while it changes the world, again and again, and checks that nothing is lost."
 	group = "verification"
