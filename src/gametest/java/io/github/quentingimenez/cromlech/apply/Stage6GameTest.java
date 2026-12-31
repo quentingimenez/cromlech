@@ -7,13 +7,17 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Mark;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.util.List;
 import java.util.stream.Stream;
+import net.fabricmc.fabric.api.attachment.v1.AttachmentTarget;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
@@ -37,6 +41,8 @@ import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.AttachFace;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.storage.SimpleRegionStorage;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -300,6 +306,55 @@ public class Stage6GameTest {
         undo.decorations().getFirst().putBack(level);
         helper.assertTrue(level.getEntity(cart.getUUID()).position().closerThan(away, 0.01), "Not put back there");
         leave(viewer);
+    }
+
+    /** The game writes a chunk a little after it let it go: this is no crash, and nobody has to wait for it. */
+    @GameTest(environment = APART, maxTicks = 1000000)
+    public void aChunkWhichLeavesIsNotCut(GameTestHelper helper) {
+        BlockPos from = Stage5GameTest.apart();
+        ServerLevel level = helper.getLevel();
+        BlockPos at = helper.absolutePos(from);
+        ChunkPos chunk = ChunkPos.containing(at);
+        Works[] own = {null};
+        int[] number = {0};
+        CompoundTag[] written = {null};
+        Stage5GameTest.whenLoaded(helper, from, () -> {
+            helper.setBlock(from, Blocks.STONE);
+            Viewer viewer = Viewer.builder(helper);
+            viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(1, 1, 7))));
+            viewer.box(from, from.above());
+            viewer.edit(Edit.move(new BlockPos(0, 3, 0), false));
+            own[0] = new Works(viewer.workshop(), level.getServer());
+            own[0].cut.clear();
+            number[0] = viewer.can(() -> own[0].request(viewer.player, Order.Kind.APPLY, null)).order().number();
+            Viewer.leave(viewer);
+            for (int x = -1; x <= 2; x++)
+                for (int z = -1; z <= 1; z++)
+                    level.setChunkForced(chunk.x() + x, chunk.z() + z, false);
+        });
+        SimpleRegionStorage disk = level.getChunkSource().chunkMap;
+        boolean[] wasMissing = {false};
+        helper.onEachTick(() -> helper.assertTrue(own[0] == null || own[0].cut.isEmpty(), "Taken for a crash"));
+        helper.succeedWhen(() -> {
+            helper.assertTrue(number[0] != 0 && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null,
+                    "Still there");
+            if (written[0] == null) {
+                CompoundTag saved = disk.read(chunk).join().orElseGet(CompoundTag::new);
+                helper.assertTrue(Mark.in(saved) > 0, "Not written yet");
+                written[0] = saved;
+                // As if it was not written yet
+                CompoundTag old = saved.copy();
+                old.remove(AttachmentTarget.NBT_ATTACHMENT_KEY);
+                disk.write(chunk, () -> old).join();
+            }
+            own[0].tick();
+            if (!wasMissing[0] && !own[0].leaving.isEmpty()) {
+                wasMissing[0] = true;
+                disk.write(chunk, () -> written[0]).join();
+            }
+            helper.assertTrue(wasMissing[0] && Files.exists(level.getServer().getWorldPath(LevelResource.ROOT)
+                    .resolve("cromlech").resolve("history").resolve(number[0] + ".nbt")), "Still open");
+        });
     }
 
     // --- What comes back
