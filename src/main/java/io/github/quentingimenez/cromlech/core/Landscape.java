@@ -94,7 +94,12 @@ public final class Landscape<B> {
             Grid grid = new Grid(hole, AROUND);
             boolean isInside = hole.stream().noneMatch(column -> soil.givesWay(world.apply(column.at(top + 1))));
             @Nullable
-            Surface[] land = this.land(grid, left, taken, bottom, top, isInside);
+            Surface[] seen = this.land(grid, left, taken, bottom, top, isInside, false);
+            // In the middle of a square or of a field
+            boolean isPaved = Arrays.stream(seen, grid.inside(), seen.length)
+                    .noneMatch(surface -> surface != null && surface.isNatural);
+            @Nullable
+            Surface[] land = isPaved ? this.land(grid, left, taken, bottom, top, isInside, true) : seen;
             // Under what is left of the hole itself, there is only what goes away
             int[] models = grid
                     .nearest(number -> number >= grid.inside() && land[number] != null && land[number].isNatural);
@@ -173,8 +178,7 @@ public final class Landscape<B> {
 
     /** What there is that deep in the land next to it. */
     private B layer(Surface model, int depth) {
-        List<B> under = layers.computeIfAbsent(model,
-                surface -> new ArrayList<>(List.of(soil.bare(world.apply(surface.cell())))));
+        List<B> under = layers.computeIfAbsent(model, surface -> new ArrayList<>(List.of(this.top(surface))));
         while (under.size() <= depth) {
             B next = world.apply(model.column.at(model.height - under.size()));
             under.add(soil.isNatural(next) ? soil.bare(next) : under.getLast());
@@ -182,17 +186,27 @@ public final class Landscape<B> {
         return under.get(depth);
     }
 
+    /** What the land is made of: right under a path or a pavement, if there is one. */
+    private B top(Surface surface) {
+        B top = world.apply(surface.cell());
+        return soil.bare(soil.isNatural(top) ? top : world.apply(below(surface.cell())));
+    }
+
     /**
      * The land around, where it can be seen: neither under a tree nor under another building. Also under the edges of
      * what leaves, where nothing of it was in the land.
      */
     private @Nullable Surface[] land(Grid grid, Set<Column> left, Set<Cell> taken, int bottom, int top,
-            boolean isInside) {
+            boolean isInside, boolean isPaved) {
         @Nullable
         Surface[] all = new Surface[grid.size()];
-        for (int number = 0; number < all.length; number++)
-            if (number < grid.inside() || !left.contains(grid.column(number)))
-                all[number] = this.untouched(grid.column(number), taken, bottom, top).orElse(null);
+        for (int number = 0; number < all.length; number++) {
+            Column column = grid.column(number);
+            if (number < grid.inside() || !left.contains(column))
+                all[number] = (isPaved && number >= grid.inside()
+                        ? this.pavement(column, bottom, top)
+                        : this.untouched(column, taken, bottom, top)).orElse(null);
+        }
         // A room has a floor next to it, at its own level. What is inside the rock has none
         boolean isInRock = isInside && Arrays.stream(all, grid.inside(), all.length).noneMatch(
                 surface -> surface != null && !surface.isRock && surface.height >= bottom - 1 && surface.height < top);
@@ -305,6 +319,18 @@ public final class Landscape<B> {
         return this.isGround(above)
                 ? Optional.of(
                         new Surface(column, highest, NO_COVER, soil.isNatural(world.apply(column.at(highest))), true))
+                : Optional.empty();
+    }
+
+    /** Where one walks without seeing the land right under it: on a pavement, or between the plants of a field. */
+    private Optional<Surface> pavement(Column column, int bottom, int top) {
+        int y = top + REACH;
+        while (y > bottom - REACH && soil.givesWay(world.apply(column.at(y))))
+            y--;
+        if (!soil.holds(world.apply(column.at(y))))
+            y--;
+        return soil.isNatural(world.apply(column.at(y - 1)))
+                ? Optional.of(new Surface(column, y, NO_COVER, true, false))
                 : Optional.empty();
     }
 
