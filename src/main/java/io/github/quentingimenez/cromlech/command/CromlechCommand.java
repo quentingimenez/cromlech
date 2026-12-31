@@ -86,7 +86,8 @@ public final class CromlechCommand {
     private static void addProjects(LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(literal("wand").requires(CromlechPermission.USE.toRequirement())
                 .executes(run((workshop, player, context) -> {
-                    if (!player.getInventory().add(Wand.create()))
+                    // In creative mode, the game says yes to what does not fit
+                    if (player.getInventory().getFreeSlot() < 0 || !player.getInventory().add(Wand.create()))
                         throw new Refusal("no_room");
                     return text("wand.given");
                 })));
