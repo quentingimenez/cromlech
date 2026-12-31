@@ -194,10 +194,7 @@ public final class Wand {
         // Reading a far place would load it
         if (player.isWithinBlockInteractionRange(pos, 1)) {
             player.connection.send(new ClientboundBlockUpdatePacket(player.level(), pos));
-            BlockEntity content = player.level().getBlockEntity(pos);
-            Packet<?> update = content == null ? null : content.getUpdatePacket();
-            if (update != null)
-                player.connection.send(update);
+            Previews.refuseToBreak(player, pos);
         }
         return true;
     }
