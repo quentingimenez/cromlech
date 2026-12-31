@@ -5,9 +5,12 @@ package io.github.quentingimenez.cromlech.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.quentingimenez.cromlech.core.ChangeSet.Kind;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -316,6 +319,27 @@ class PlannerTest {
         assertTrue(back.isLike(changes.undone(Piece.PALETTE, ground::get), Piece.PALETTE, true), "Pushed before");
         ground.set(new Cell(1, 50, 0), CHEST);
         assertFalse(back.isLike(changes.undone(Piece.PALETTE, ground::get), Piece.PALETTE, true));
+    }
+
+    /** A large machine changes in many places at once: the server cannot look at every block for each of them. */
+    @Test
+    void manyMachinesAreComparedAtOnce() {
+        Map<Cell, ChangeSet.Change<Piece>> one = new HashMap<>();
+        Map<Cell, ChangeSet.Change<Piece>> other = new HashMap<>();
+        for (int i = 0; i < 100_000; i++) {
+            Cell cell = new Cell(i % 100, i / 10_000, i / 100 % 100);
+            Piece block = i % 10 == 0 ? Piece.of("piston") : STONE;
+            boolean isPushed = i % 5 == 1;
+            one.put(cell, new ChangeSet.Change<>(isPushed ? PLANKS : block, block, null));
+            other.put(cell, new ChangeSet.Change<>(isPushed ? CHEST : block, block, null));
+        }
+        // The only ones of their kind
+        for (Piece rare : List.of(PLANKS, CHEST))
+            for (Map<Cell, ChangeSet.Change<Piece>> all : List.of(one, other))
+                all.put(new Cell(rare == CHEST ? 100 : 101, 0, 0), new ChangeSet.Change<>(rare, rare, null));
+        ChangeSet<Piece> changes = new ChangeSet<>(one);
+        assertTrue(assertTimeoutPreemptively(Duration.ofSeconds(2),
+                () -> changes.isLike(new ChangeSet<>(other), Piece.PALETTE, true)));
     }
 
     @Property
