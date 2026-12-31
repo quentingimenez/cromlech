@@ -11,6 +11,8 @@ on:
       - src/gametest/java/**/*Client*.java
       - src/gametest/java/**/*Scenario*.java
       - src/gametest/java/**/HorizonTest.java
+      - src/gametest/java/**/CrashTest.java
+      - src/main/java/**/apply/**
   # The launcher of Horizon gives each new build to the players: one can break a preview with no change here.
   # In the night of Europe, before anybody looks at the runs.
   schedule:
@@ -73,3 +75,23 @@ jobs:
             build/run/clientGameTest/logs/
           if-no-files-found: ignore
           retention-days: 14
+
+  # Kills the server while it changes the world, nine starts in a row
+  crash:
+    name: Crash
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: gradle
+          cache-dependency-path: |
+            *.gradle
+            gradle.properties
+            gradle/wrapper/gradle-wrapper.properties
+      - run: ./gradlew --no-daemon runCrash

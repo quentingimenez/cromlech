@@ -210,13 +210,15 @@ public class ApplyGameTest {
     public void paintingsTurnWithTheirWall(GameTestHelper helper) {
         for (int turn = 0; turn < 4; turn++) {
             for (boolean isMirrored : new boolean[]{false, true}) {
-                List<BlockPos> wall = List.of(new BlockPos(2, 1, 4), new BlockPos(3, 1, 4), new BlockPos(4, 1, 4),
-                        new BlockPos(5, 1, 4));
+                // As large as the painting: it holds nowhere else
+                List<BlockPos> wall = BlockPos.betweenClosedStream(new BlockPos(2, 1, 4), new BlockPos(5, 2, 4))
+                        .map(BlockPos::immutable).toList();
                 wall.forEach(pos -> helper.setBlock(pos, Blocks.STONE));
-                Painting painting = new Painting(helper.getLevel(), helper.absolutePos(new BlockPos(3, 1, 3)),
-                        Direction.NORTH, helper.getLevel().registryAccess().lookupOrThrow(Registries.PAINTING_VARIANT)
-                                .getOrThrow(PaintingVariants.COURBET));
-                helper.assertTrue(painting.survives(), "The painting is badly put");
+                Painting painting = wall.stream()
+                        .map(pos -> new Painting(helper.getLevel(), helper.absolutePos(pos.north()), Direction.NORTH,
+                                helper.getLevel().registryAccess().lookupOrThrow(Registries.PAINTING_VARIANT)
+                                        .getOrThrow(PaintingVariants.FIGHTERS)))
+                        .filter(Painting::survives).findFirst().orElseThrow();
                 helper.getLevel().addFreshEntity(painting);
                 Viewer viewer = Viewer.builder(helper);
                 viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(0, 1, 0))));
@@ -278,10 +280,10 @@ public class ApplyGameTest {
         // One which stays on a wall which goes
         BlockPos left = WALL.above().west();
         helper.setBlock(left, Blocks.WALL_TORCH.defaultBlockState().setValue(WallTorchBlock.FACING, Direction.WEST));
-        // Sand whose support goes, and some which hangs in the air already
+        // Sand whose support goes, and some which hangs in the air already where the wall arrives
         BlockPos sand = WALL.above(2);
         helper.setBlock(sand, Blocks.SAND);
-        helper.getLevel().setBlock(helper.absolutePos(new BlockPos(6, 5, 6)), Blocks.SAND.defaultBlockState(),
+        helper.getLevel().setBlock(helper.absolutePos(new BlockPos(6, 2, 2)), Blocks.SAND.defaultBlockState(),
                 Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         viewer.box(WALL, STAND.above());
         viewer.edit(Edit.move(new BlockPos(BY, 0, 0), false));
@@ -473,15 +475,19 @@ public class ApplyGameTest {
             moved.discard();
             if (notSaved == here)
                 done.order().decorations().getFirst().putBack(helper.getLevel());
+            // Somebody took two diamonds, and the disk knows it
+            int diamonds = notSaved.isEmpty() ? 1 : 3;
+            if (notSaved.isEmpty())
+                fill(helper, CHEST.east(BY), Blocks.CHEST, diamonds);
             crash(viewer, done, notSaved);
-            assertMoved(helper, true, 3);
+            assertMoved(helper, true, diamonds);
             List<ItemFrame> frames = around(helper, ItemFrame.class);
             helper.assertTrue(frames.size() == 1
                     && frames.getFirst().blockPosition().equals(helper.absolutePos(WALL.above().north().east(BY))),
                     "Frames: " + frames);
             frames.getFirst().discard();
             request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
-            assertMoved(helper, false, 3);
+            assertMoved(helper, false, diamonds);
             Viewer.leave(viewer);
         }
         helper.succeed();
