@@ -45,6 +45,7 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
     private static final Mirror MIRROR = Mirror.FRONT_BACK;
     private static final String TYPE = "id";
     private static final String BEES = "bees";
+    private static final String RECIPES = "RecipesUsed";
     private static final List<String> HIDDEN_ITEMS = List.of("LootTable", "LootTableSeed", "item");
     /** A lectern which shows a book it does not have takes no other one. */
     private static final List<BooleanProperty> SHOWN_ITEMS = List.of(BlockStateProperties.HAS_BOOK,
@@ -150,6 +151,9 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         CompoundTag data = Content.save(holder, level);
         if (!data.getListOrEmpty(BEES).isEmpty())
             data.remove(BEES);
+        // The experience a furnace gives with what it cooked
+        if (!data.getCompoundOrEmpty(RECIPES).isEmpty())
+            data.remove(RECIPES);
         // What a chest nobody opened yet will hold, or suspicious sand
         for (String key : HIDDEN_ITEMS)
             data.remove(key);
