@@ -196,7 +196,8 @@ public final class Landscape<B> {
         @Nullable
         Surface[] seen = new Surface[all.length];
         for (int number = grid.inside(); number < all.length; number++)
-            if (all[number] != null && !this.isWall(number, grid, all))
+            // Nobody builds a wall as low as the land: this is the bank of a canal
+            if (all[number] != null && (all[number].height <= middle || !this.isWall(number, grid, all)))
                 seen[number] = all[number];
         return hill(grid, seen);
     }

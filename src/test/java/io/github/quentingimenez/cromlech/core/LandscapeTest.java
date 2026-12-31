@@ -153,6 +153,13 @@ class LandscapeTest {
         throw new AssertionError("No ground at " + x + " " + z);
     }
 
+    /** All the place of the house. */
+    private void assertFlat(int height, String where) {
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                assertEquals(height, this.top(x, z), where + ", at " + x + " " + z);
+    }
+
     @Test
     void aCliffNextToItIsNotItsGround() {
         this.land((x, z) -> x > 4 ? 9 : 0);
@@ -204,9 +211,7 @@ class LandscapeTest {
             for (int y = 1; y < depth; y++)
                 ground.set(new Cell(5, -y, 2), Piece.AIR);
             go(this.house(0, 3), by(FAR, 0, 0), false);
-            for (int x = 0; x < 5; x++)
-                for (int z = 0; z < 5; z++)
-                    assertEquals(0, this.top(x, z), "At " + x + " " + z + ", next to a cave of " + (depth - 1));
+            this.assertFlat(0, "Next to a cave of " + (depth - 1));
         }
     }
 
@@ -219,6 +224,19 @@ class LandscapeTest {
                 ground.set(new Cell(x, 3, z), PLANKS);
         go(this.house(0, 5), by(FAR, 0, 0), false);
         assertTrue(this.top(4, 2) <= 1, "At " + this.top(4, 2));
+    }
+
+    /** One block of grass between it and the water, which is two blocks lower. */
+    @Test
+    void theBankOfACanalIsNotAWall() {
+        this.land((x, z) -> x > 5 ? -2 : 0);
+        for (int x = 6; x <= 12; x++)
+            for (int z = -8; z <= 12; z++) {
+                ground.set(new Cell(x, -2, z), SAND);
+                ground.set(new Cell(x, -1, z), WATER);
+            }
+        go(this.house(0, 3), by(0, 40, 0), false);
+        this.assertFlat(0, "Next to a canal");
     }
 
     /** Large enough for the middle to be far from all that is known. */
