@@ -179,10 +179,11 @@ public final class Workshop {
             Carrying.letGo(player);
             this.session(player.getUUID()).mode = PreviewMode.BEFORE;
         }
-        if (!from.equals(this.store().get(from.name())) || from.equals(to))
+        Project now = this.store().get(from.name());
+        if (now == null || !now.isWhere(from) || from.equals(to))
             this.watching(from.name()).forEach(player -> this.redraw(player.getUUID()));
         else
-            this.replace(from, to, null, null);
+            this.replace(now, now.movedTo(to), null, null);
     }
 
     /** What the player saw is what will be done: otherwise they see it again first. */
