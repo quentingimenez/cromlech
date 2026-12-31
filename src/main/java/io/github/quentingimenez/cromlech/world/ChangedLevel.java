@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.world;
 
 import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Changes;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -33,7 +34,16 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import org.jspecify.annotations.Nullable;
 
 /** The world as it will be: the game is asked what would hold there, before anything changes. */
-public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implements LevelReader {
+public record ChangedLevel(Scene scene, ChangeSet<Content> changes) implements LevelReader {
+    /** The world as it is now. */
+    public static ChangedLevel unchanged(Scene scene) {
+        return new ChangedLevel(scene, new ChangeSet<>(new Changes<>()));
+    }
+
+    private ServerLevel level() {
+        return scene.level();
+    }
+
     /** Whether a block would break or fall at the first change next to it: a torch without its wall, or sand. */
     public static boolean isLoose(LevelReader level, BlockPos pos, BlockState state) {
         return !state.canSurvive(level, pos)
@@ -52,7 +62,7 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
     @Override
     public BlockState getBlockState(BlockPos pos) {
         Content after = changes.changes().after(pos.getX(), pos.getY(), pos.getZ());
-        return after == null ? level.getBlockState(pos) : after.state();
+        return after == null ? scene.state(pos) : after.state();
     }
 
     @Override
@@ -63,39 +73,39 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
     @Override
     public @Nullable BlockEntity getBlockEntity(BlockPos pos) {
         Content after = changes.changes().after(pos.getX(), pos.getY(), pos.getZ());
-        return after == null ? level.getBlockEntity(pos) : after.createHolder(level, pos);
+        return (after == null ? scene.read(Content.cell(pos)) : after).createHolder(this.level(), pos);
     }
 
     // --- The rest does not change
 
     @Override
     public @Nullable ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean isNeeded) {
-        return level.getChunk(x, z, status, isNeeded);
+        return this.level().getChunk(x, z, status, isNeeded);
     }
 
     @Override
     public boolean hasChunk(int x, int z) {
-        return level.hasChunk(x, z);
+        return this.level().hasChunk(x, z);
     }
 
     @Override
     public int getHeight(Heightmap.Types type, int x, int z) {
-        return level.getHeight(type, x, z);
+        return this.level().getHeight(type, x, z);
     }
 
     @Override
     public int getSkyDarken() {
-        return level.getSkyDarken();
+        return this.level().getSkyDarken();
     }
 
     @Override
     public Holder<Biome> getUncachedBiome(int x, int y, int z) {
-        return level.getUncachedBiome(x, y, z);
+        return this.level().getUncachedBiome(x, y, z);
     }
 
     @Override
     public Holder<Biome> getBiome(int x, int y, int z) {
-        return level.getBiome(x, y, z);
+        return this.level().getBiome(x, y, z);
     }
 
     @Override
@@ -105,32 +115,32 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
 
     @Override
     public int getSeaLevel() {
-        return level.getSeaLevel();
+        return this.level().getSeaLevel();
     }
 
     @Override
     public DimensionType dimensionType() {
-        return level.dimensionType();
+        return this.level().dimensionType();
     }
 
     @Override
     public RegistryAccess registryAccess() {
-        return level.registryAccess();
+        return this.level().registryAccess();
     }
 
     @Override
     public FeatureFlagSet enabledFeatures() {
-        return level.enabledFeatures();
+        return this.level().enabledFeatures();
     }
 
     @Override
     public EnvironmentAttributeReader environmentAttributes() {
-        return level.environmentAttributes();
+        return this.level().environmentAttributes();
     }
 
     @Override
     public WorldBorder getWorldBorder() {
-        return level.getWorldBorder();
+        return this.level().getWorldBorder();
     }
 
     @Override
@@ -140,21 +150,21 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
 
     @Override
     public List<VoxelShape> getEntityCollisions(@Nullable Entity source, AABB area) {
-        return level.getEntityCollisions(source, area);
+        return this.level().getEntityCollisions(source, area);
     }
 
     @Override
     public LevelLightEngine getLightEngine() {
-        return level.getLightEngine();
+        return this.level().getLightEngine();
     }
 
     @Override
     public int getHeight() {
-        return level.getHeight();
+        return this.level().getHeight();
     }
 
     @Override
     public int getMinY() {
-        return level.getMinY();
+        return this.level().getMinY();
     }
 }

@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -382,7 +383,8 @@ public class Stage5GameTest {
             Works again = new Works(viewer.workshop(), helper.getLevel().getServer());
             helper.assertTrue(again.cut.stream().noneMatch(saved -> saved.entry().number() == number), "It was read");
             int next = again.history().nextNumber();
-            helper.assertTrue(next == number + 2, "It would be written over: " + next);
+            // Other tests write there at the same time
+            helper.assertTrue(next >= number + 2, "It would be written over: " + next);
             viewer.cannot("cannot_read", () -> works(viewer).request(viewer.player, Order.Kind.UNDO, null));
             helper.assertTrue(Files.exists(nested) && Files.exists(cut), "The files are gone");
         } finally {
@@ -612,7 +614,7 @@ public class Stage5GameTest {
                 change.before().write(order.level(), Content.pos(cell));
         });
         order.extras().before().to(cell -> ChunkPos.containing(Content.pos(cell)).equals(chunk) ? cell : null).put(
-                order.level(),
+                order.level(), Set.of(chunk),
                 order.changes().changes().keySet().stream()
                         .filter(cell -> ChunkPos.containing(Content.pos(cell)).equals(chunk))
                         .collect(Collectors.toSet()));

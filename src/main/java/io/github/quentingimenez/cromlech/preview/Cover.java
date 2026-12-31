@@ -51,7 +51,7 @@ public final class Cover {
     /** By chunk. */
     private final Map<ChunkPos, Set<SectionPos>> sections = new LinkedHashMap<>();
 
-    Cover(ServerLevel level, ChangeSet<Content> changes, PreviewMode mode) {
+    public Cover(ServerLevel level, ChangeSet<Content> changes, PreviewMode mode) {
         this.level = level;
         this.changes = mode == PreviewMode.BEFORE ? new Changes<>() : changes.changes();
         this.palette = new WorldPalette(level);
@@ -61,7 +61,7 @@ public final class Cover {
                         .add(SectionPos.of(x >> 4, y >> 4, z >> 4)));
     }
 
-    static Cover none(ServerLevel level) {
+    public static Cover none(ServerLevel level) {
         return new Cover(level, new ChangeSet<>(new Changes<>()), PreviewMode.BEFORE);
     }
 

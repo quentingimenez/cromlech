@@ -12,6 +12,7 @@ import io.github.quentingimenez.cromlech.core.Spot;
 import io.github.quentingimenez.cromlech.world.ChangedLevel;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
+import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.ArrayList;
 import java.util.List;
@@ -60,9 +61,13 @@ public record Report(int added, int removed, int replaced, int decorations, int 
     private static final TagKey<Block> BOUND_TO_PLACE = TagKey.create(Registries.BLOCK, Cromlech.id("bound_to_place"));
     private static final Direction[] SIDES = Direction.values();
 
-    static Report of(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations, Set<Entity> moved,
-            Space space, List<Cell> changedSince, List<Cell> left) {
-        WorldPalette palette = new WorldPalette(level);
+    /** The part which is about the blocks. It does not need the thread of the server. */
+    record Blocks(ChangeSet<Content> changes, int beds, int portals, List<Cell> bound, Set<Cell> filled,
+            List<Cell> loose, List<Cell> lost, Map<ChangeSet.Kind, Integer> counts, AABB around, AABB inside) {
+    }
+
+    static Blocks blocks(Scene scene, ChangeSet<Content> changes, Space space) {
+        WorldPalette palette = new WorldPalette(scene.level());
         int beds = 0;
         int portals = 0;
         List<Cell> bound = new ArrayList<>();
@@ -78,22 +83,30 @@ public record Report(int added, int removed, int replaced, int decorations, int 
             if (!palette.isAir(entry.getValue().after()))
                 filled.add(entry.getKey());
         }
-        ChangedLevel after = new ChangedLevel(level, changes);
-        List<Cell> loose = loose(after);
-        List<Cell> lost = new ArrayList<>(changes.lost(palette));
+        return new Blocks(changes, beds, portals, List.copyOf(bound), filled,
+                loose(scene, new ChangedLevel(scene, changes)), changes.lost(palette), changes.count(palette),
+                Content.box(changes.changes().keySet()), box(space));
+    }
+
+    /** With what the server knows of the entities. */
+    static Report of(ServerLevel level, Blocks blocks, List<Decoration> decorations, Set<Entity> moved, Space space,
+            List<Cell> changedSince, List<Cell> left) {
+        ChangedLevel after = new ChangedLevel(new Scene(level), blocks.changes());
+        List<Cell> loose = new ArrayList<>(blocks.loose());
+        List<Cell> lost = new ArrayList<>(blocks.lost());
         decorations.forEach(decoration -> decoration.lost(level).ifPresent(lost::add));
         int going = (int) decorations.stream().filter(decoration -> decoration.arrives(level)).count();
-        for (Entity entity : level.getEntities((Entity) null, Content.box(changes.changes().keySet()).inflate(2),
+        for (Entity entity : level.getEntities((Entity) null, blocks.around().inflate(2),
                 entity -> entity instanceof BlockAttachedEntity && !moved.contains(entity)))
             // The game breaks it as soon as it finds a block there, or none to hang on
-            if (isIn(entity, filled) || isHeld(entity, level) && !isHeld(entity, after))
+            if (isIn(entity, blocks.filled()) || isHeld(entity, level) && !isHeld(entity, after))
                 loose.add(Content.cell(entity.blockPosition()));
-        int creatures = level.getEntities((Entity) null, box(space), entity -> entity instanceof LivingEntity
+        int creatures = level.getEntities((Entity) null, blocks.inside(), entity -> entity instanceof LivingEntity
                 && !(entity instanceof Player) && !moved.contains(entity) && isIn(entity, space)).size();
-        Map<ChangeSet.Kind, Integer> counts = changes.count(palette);
+        Map<ChangeSet.Kind, Integer> counts = blocks.counts();
         return new Report(counts.get(ChangeSet.Kind.ADDED), counts.get(ChangeSet.Kind.REMOVED),
-                counts.get(ChangeSet.Kind.REPLACED), going, beds, portals, creatures, List.copyOf(lost),
-                List.copyOf(loose), changedSince, left, List.copyOf(bound));
+                counts.get(ChangeSet.Kind.REPLACED), going, blocks.beds(), blocks.portals(), creatures,
+                List.copyOf(lost), List.copyOf(loose), changedSince, left, blocks.bound());
     }
 
     private static boolean isIn(Entity entity, Set<Cell> filled) {
@@ -107,7 +120,7 @@ public record Report(int added, int removed, int replaced, int decorations, int 
     }
 
     /** Around all of it, and what stands right on top. */
-    private static AABB box(Space space) {
+    static AABB box(Space space) {
         int[] numbers = space.numbers();
         AABB box = null;
         for (int at = 0; at < numbers.length; at += 4) {
@@ -128,8 +141,8 @@ public record Report(int added, int removed, int replaced, int decorations, int 
                 .map(level::getBlockState).allMatch(state -> state.isSolid() || DiodeBlock.isDiode(state));
     }
 
-    private static List<Cell> loose(ChangedLevel after) {
-        ServerLevel level = after.level();
+    private static List<Cell> loose(Scene scene, ChangedLevel after) {
+        ChangedLevel now = ChangedLevel.unchanged(scene);
         ChangeSet<Content> changes = after.changes();
         CellSet touched = new CellSet();
         for (Cell cell : changes.changes().keySet()) {
@@ -145,9 +158,9 @@ public record Report(int added, int removed, int replaced, int decorations, int 
                 continue;
             ChangeSet.Change<Content> change = changes.changes().get(cell);
             BlockPos from = change == null || change.from() == null ? pos : Content.pos(change.from());
-            BlockState there = level.getBlockState(from);
+            BlockState there = scene.state(from);
             // Some builders hang things in the air on purpose
-            if (!there.is(state.getBlock()) || !ChangedLevel.isLoose(level, from, there))
+            if (!there.is(state.getBlock()) || !ChangedLevel.isLoose(now, from, there))
                 loose.add(cell);
         }
         return loose;

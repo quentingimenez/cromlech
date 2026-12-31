@@ -54,7 +54,7 @@ public final class Carrying {
         return ALL.get(player.getUUID());
     }
 
-    static boolean isCarrying(ServerPlayer player) {
+    public static boolean isCarrying(ServerPlayer player) {
         return ALL.containsKey(player.getUUID());
     }
 

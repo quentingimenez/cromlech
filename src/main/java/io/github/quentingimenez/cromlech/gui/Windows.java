@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.gui;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.apply.Checked;
 import io.github.quentingimenez.cromlech.apply.Entry;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Report;
@@ -64,12 +65,11 @@ public final class Windows {
     // --- Changes of the world
 
     /** What would change, with a button to do exactly that. */
-    public static void showReport(ServerPlayer player, Order order) {
+    public static void showReport(ServerPlayer player, Checked checked) {
+        Order order = checked.order();
         List<Component> lines = lines(order.report());
-        try {
-            order.check();
-        } catch (Refusal refusal) {
-            lines.add(refusal.getReason().copy().withStyle(ChatFormatting.RED));
+        if (checked.refusal() != null) {
+            lines.add(checked.refusal().getReason().copy().withStyle(ChatFormatting.RED));
             notice(player, title(order), lines);
             return;
         }
@@ -89,7 +89,7 @@ public final class Windows {
                 ask(player, order, lines, text("work.yes"));
             }
             // Told as long as it lasts
-            case WAITING -> {
+            case WAITING, STARTED -> {
             }
             case DONE -> player.sendOverlayMessage(done(order));
         }

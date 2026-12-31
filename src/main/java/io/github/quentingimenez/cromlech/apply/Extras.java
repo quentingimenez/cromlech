@@ -4,8 +4,8 @@
 package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.CellSet;
 import io.github.quentingimenez.cromlech.world.Pending;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -41,7 +41,7 @@ record Extras(Set<Cell> rooms, Pending before, Pending after, List<UUID> gone) {
 
     static Extras read(CompoundTag tag) {
         int[] numbers = tag.getIntArray("rooms").orElseThrow();
-        Set<Cell> rooms = new LinkedHashSet<>();
+        Set<Cell> rooms = new CellSet();
         for (int at = 0; at < numbers.length; at += NUMBERS)
             rooms.add(new Cell(numbers[at], numbers[at + 1], numbers[at + 2]));
         return new Extras(rooms, tag.read("before", Pending.CODEC).orElse(Pending.NONE),

@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.gametest;
 
 import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
+import io.github.quentingimenez.cromlech.Limits;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Report;
 import io.github.quentingimenez.cromlech.apply.Works;
@@ -12,7 +13,6 @@ import io.github.quentingimenez.cromlech.core.Runs;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Selection;
-import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
@@ -190,7 +190,8 @@ public class Stage2GameTest {
 
         // From an old file: the project is still there, and its height is one of a world
         Project old = project(viewer).withHeight(Optional.of(new Height(0, Integer.MAX_VALUE)));
-        viewer.cannot("too_large", () -> Selection.of(old, new Scene(viewer.level()), Workshop.LARGEST_VOLUME));
+        viewer.cannot("too_large",
+                () -> Selection.of(old, new Scene(viewer.level()), Limits.current().largestSelection()));
         JsonObject saved = Project.CODEC.encodeStart(JsonOps.INSTANCE, old).getOrThrow().getAsJsonObject();
         saved.remove("land");
         Project read = Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
@@ -322,7 +323,7 @@ public class Stage2GameTest {
         Viewer viewer = Viewer.builder(helper);
         viewer.box(ONE, ONE.offset(2, 2, 2));
         viewer.edit(Edit.move(new BlockPos(0, 0, BY), false));
-        Report report = viewer.can(() -> viewer.workshop().works().look(viewer.player)).report();
+        Report report = viewer.can(() -> viewer.workshop().works().look(viewer.player)).order().report();
         helper.assertTrue(report.added() == 26 && report.removed() == 26, "Told: " + report);
         Viewer.leave(viewer);
         helper.succeed();

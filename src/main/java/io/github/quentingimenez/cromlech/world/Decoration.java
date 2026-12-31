@@ -38,6 +38,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
@@ -74,10 +75,8 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
             "leash");
 
     /** Those of the chosen blocks: on one of them, or in the rooms. */
-    public static List<Entity> find(ServerLevel level, Set<Cell> chosen) {
-        if (chosen.isEmpty())
-            return List.of();
-        return level.getEntities((Entity) null, Content.box(chosen).inflate(2), entity -> entity.is(MOVES_ALONG)
+    public static List<Entity> find(ServerLevel level, AABB around, Set<Cell> chosen) {
+        return level.getEntities((Entity) null, around.inflate(2), entity -> entity.is(MOVES_ALONG)
                 && !entity.isPassenger() && !entity.isVehicle() && isOn(entity, chosen));
     }
 

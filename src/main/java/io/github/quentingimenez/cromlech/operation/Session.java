@@ -21,4 +21,16 @@ final class Session {
     /** What they last saw of the project as it is. */
     @Nullable
     ChangeSet<Content> shown = null;
+    /** The outlines they last saw. */
+    @Nullable
+    Sketch sketch = null;
+    /** What they will see once it is worked out. */
+    @Nullable
+    Study<?> study = null;
+
+    void stopStudy() {
+        if (study != null)
+            study.cancel();
+        study = null;
+    }
 }

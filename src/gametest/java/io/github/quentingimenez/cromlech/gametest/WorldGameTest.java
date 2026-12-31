@@ -3,13 +3,9 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
-import io.github.quentingimenez.cromlech.Cromlech;
-import io.github.quentingimenez.cromlech.apply.Order;
-import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Spot;
-import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.LinkedHashMap;
@@ -24,7 +20,6 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -295,39 +290,5 @@ public class WorldGameTest {
         helper.assertTrue(palette.holdsItems(chest), "A chest nobody opened yet is not empty");
         helper.assertFalse(String.valueOf(palette.emptied(chest).data()).contains("dungeon"), "Twice the treasure");
         helper.succeed();
-    }
-
-    /** The largest selection, moved: the server must not stop for long. */
-    @GameTest(maxTicks = 4000)
-    public void theLargestChangeIsMeasured(GameTestHelper helper) {
-        BlockPos from = helper.absolutePos(BlockPos.ZERO).above(60);
-        List<ChunkPos> chunks = ChunkPos.rangeClosed(ChunkPos.containing(from.offset(24, 0, 24)), 4).toList();
-        chunks.forEach(chunk -> helper.getLevel().setChunkForced(chunk.x(), chunk.z(), true));
-        // The game reads the entities a little after the blocks
-        helper.startSequence()
-                .thenWaitUntil(() -> helper.assertTrue(
-                        chunks.stream().allMatch(chunk -> helper.getLevel().areEntitiesLoaded(chunk.pack())),
-                        "Not loaded"))
-                .thenExecute(() -> measure(helper, from)).thenSucceed();
-    }
-
-    private static void measure(GameTestHelper helper, BlockPos from) {
-        Viewer viewer = Viewer.builder(helper);
-        for (BlockPos pos : BlockPos.betweenClosed(from, from.offset(45, 45, 45)))
-            helper.getLevel().setBlock(pos, Blocks.STONE.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
-        viewer.can(() -> viewer.workshop().create(viewer.actor(), null, viewer.level().dimension()));
-        viewer.edit(Edit.addPoint(from, viewer.level().dimension()));
-        viewer.edit(Edit.addPoint(from.offset(45, 45, 45), viewer.level().dimension()));
-        viewer.edit(Edit.move(new BlockPos(0, 46, 0), false));
-        long start = System.nanoTime();
-        Works.Answer done = viewer.can(() -> viewer.workshop().works().request(viewer.player, Order.Kind.APPLY, null));
-        long applied = System.nanoTime();
-        viewer.can(() -> viewer.workshop().works().request(viewer.player, Order.Kind.UNDO, null));
-        Cromlech.LOGGER.info("Largest change, {} blocks: {} ms to apply, {} ms to undo",
-                done.order().changes().changes().size(), (applied - start) / 1_000_000,
-                (System.nanoTime() - applied) / 1_000_000);
-        for (BlockPos pos : BlockPos.betweenClosed(from, from.offset(45, 45, 45)))
-            helper.getLevel().setBlock(pos, Blocks.AIR.defaultBlockState(), Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
-        Viewer.leave(viewer);
     }
 }

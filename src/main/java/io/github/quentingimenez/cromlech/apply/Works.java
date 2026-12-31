@@ -4,31 +4,31 @@
 package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.Limits;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.CellSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
-import io.github.quentingimenez.cromlech.core.Changes;
-import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
 import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
 import io.github.quentingimenez.cromlech.operation.Actor;
-import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Refusal;
-import io.github.quentingimenez.cromlech.operation.Selection;
+import io.github.quentingimenez.cromlech.operation.TooLarge;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ProjectStore;
 import io.github.quentingimenez.cromlech.world.Comparators;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
+import io.github.quentingimenez.cromlech.world.Frozen;
 import io.github.quentingimenez.cromlech.world.Mark;
-import io.github.quentingimenez.cromlech.world.Pending;
 import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.io.IOException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -40,7 +40,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Stream;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.UUIDUtil;
@@ -60,8 +59,9 @@ import net.minecraft.world.level.storage.LevelResource;
 import org.jspecify.annotations.Nullable;
 
 /**
- * Changes the world, and changes it back. A change is done at once, between two ticks: nobody ever sees or uses half of
- * it. It is written on the disk before, so that a crash never leaves half of it either.
+ * Changes the world, and changes it back. A change is done at once, between two ticks, or by a {@link Job} which stops
+ * its place meanwhile: nobody ever uses half of it. It is written on the disk before, so that a crash never leaves half
+ * of it either.
  */
 public final class Works {
     /** What happened to an order. */
@@ -70,28 +70,30 @@ public final class Works {
         /** There is something to regret: the player has to confirm. */
         ASKED,
         /** Somebody is inside: done as soon as nobody is. */
-        WAITING
+        WAITING,
+        /** It takes some time: the player is told how it goes on. There is no order yet. */
+        STARTED
     }
 
-    public record Answer(Outcome outcome, Order order) {
+    public record Answer(Outcome outcome, @Nullable Order order) {
     }
 
     /** What the disk must have before an entry is closed. */
-    private record Done(Entry entry, ServerLevel level, Set<ChunkPos> chunks, Set<UUID> decorations) {
-        static Done of(Saved saved, ServerLevel level) {
+    record Done(Entry entry, ServerLevel level, Set<ChunkPos> chunks, Set<UUID> decorations) {
+        static Done of(Saved saved, ServerLevel level, Set<ChunkPos> chunks) {
             Set<UUID> decorations = new HashSet<>();
             saved.decorations().forEach(decoration -> decorations.add(decoration.id()));
             if (saved.extras() != null)
                 decorations.addAll(saved.extras().gone());
-            return new Done(saved.entry(), level, saved.chunks(), decorations);
+            return new Done(saved.entry(), level, chunks, decorations);
         }
     }
 
-    private record Saving(Done done, CompletableFuture<Missing> end) {
+    record Saving(Done done, CompletableFuture<Missing> end) {
     }
 
     /** What the disk does not have: the chunks of the blocks and those of the entities are not in the same files. */
-    private record Missing(Set<ChunkPos> blocks, Set<ChunkPos> entities, AtomicBoolean project) {
+    record Missing(Set<ChunkPos> blocks, Set<ChunkPos> entities, AtomicBoolean project) {
         Missing() {
             this(ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(), new AtomicBoolean());
         }
@@ -102,6 +104,7 @@ public final class Works {
     }
 
     private static final int TICKS_PER_SECOND = 20;
+    private static final long BYTES_PER_MEGABYTE = 1 << 20;
     /** The game does not save a chunk twice in ten seconds. */
     private static final long MILLIS_BEFORE_ANOTHER_TRY = 10_000;
     private static final int MOST_TRIES_TO_STOP = 3;
@@ -114,19 +117,24 @@ public final class Works {
     private final History history;
     private final Map<UUID, Order> asked = new HashMap<>();
     private final Map<UUID, Order> waiting = new HashMap<>();
+    /** The large ones. Only the first one goes on. */
+    final Deque<Job> jobs = new ArrayDeque<>();
     /** Done, but the disk does not have it yet. */
-    private final Map<Integer, Done> unsaved = new HashMap<>();
-    private final Map<Integer, Saving> saving = new HashMap<>();
+    final Map<Integer, Done> unsaved = new HashMap<>();
+    final Map<Integer, Saving> saving = new HashMap<>();
     /** Those which the disk did not have and which were not there: the game may be about to write them. */
     final Map<Integer, Set<ChunkPos>> leaving = new HashMap<>();
     private long nextSave = 0;
     /** Cut by a crash, in the order they were done. */
     final List<Saved> cut = new ArrayList<>();
+    /** Those of the first one. */
+    private @Nullable Set<ChunkPos> cutChunks = null;
 
     public Works(Workshop workshop, MinecraftServer server) {
         this.workshop = workshop;
         this.server = server;
-        this.history = new History(server.getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history"));
+        this.history = new History(server.getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history"),
+                Limits.current().historyChanges(), Limits.current().historyMegabytes() * BYTES_PER_MEGABYTE);
         for (int number : history.open()) {
             try {
                 cut.add(history.readToFinish(number, server.registryAccess()));
@@ -142,69 +150,24 @@ public final class Works {
 
     // --- Orders
 
-    private Order prepareApply(ServerPlayer player) throws Refusal {
+    /** Who may ask for what, before anything is worked out. */
+    private Request ask(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
         Actor actor = Actor.of(player);
-        Project project = workshop.current(actor);
-        workshop.checkEdit(actor, project);
-        Plan plan = workshop.plan(project);
-        if (plan.changes().changes().isEmpty())
-            throw new Refusal("nothing_to_change");
-        ServerLevel level = plan.level();
-        List<Entity> entities = Decoration.find(level, plan.selection().cells());
-        List<Decoration> decorations = project.isCopy()
-                ? Decoration.copied(level, entities, plan.pivot(), project.motion())
-                : Decoration.moved(level, entities, plan.pivot(), project.motion());
-        Set<Entity> moved = project.isCopy() ? Set.of() : Set.copyOf(entities);
-        checkEntities(level, plan.changes(), decorations);
-        Space space = space(plan, project);
-        return new Order(Order.Kind.APPLY, history.nextNumber(), project, plan.projectAfter(), level, plan.changes(),
-                decorations, space, extras(plan, project),
-                Report.of(level, plan.changes(), decorations, moved, space, List.of(), List.of()));
-    }
-
-    private static Extras extras(Plan plan, Project project) {
-        Set<Cell> changed = plan.changes().changes().keySet();
-        Set<Cell> chosen = plan.selection().cells();
-        Pending after = Pending.of(plan.level(), chosen).to(cell -> {
-            Cell to = project.motion().apply(cell, plan.pivot());
-            return changed.contains(to) ? to : null;
-        }).turned(project.motion());
-        return new Extras(rooms(plan, project), Pending.of(plan.level(), changed), after, List.of());
-    }
-
-    /** Where nothing is, before and after, and where nobody expects to find something later. */
-    private static Set<Cell> rooms(Plan plan, Project project) {
-        WorldPalette palette = new WorldPalette(plan.level());
-        Changes<Content> changes = plan.changes().changes();
-        CellSet rooms = new CellSet();
-        for (Cell cell : plan.selection().cells())
-            for (Cell place : project.isCopy()
-                    ? List.of(project.motion().apply(cell, plan.pivot()))
-                    : List.of(cell, project.motion().apply(cell, plan.pivot())))
-                if (!changes.containsKey(place) && isOpen(palette, plan.scene(), place))
-                    rooms.add(place);
-        return rooms;
-    }
-
-    private static boolean isOpen(WorldPalette palette, Scene scene, Cell cell) {
-        return palette.isOpen(scene.read(cell));
-    }
-
-    private static Space space(Plan plan, Project project) {
-        Set<Cell> from = plan.selection().cells();
-        CellSet to = new CellSet();
-        from.forEach(cell -> to.add(project.motion().apply(cell, plan.pivot())));
-        // Under the building, where the ground holds it up
-        CellSet ground = new CellSet();
-        for (Cell cell : plan.changes().changes().keySet())
-            if (!from.contains(cell) && !to.contains(cell))
-                ground.add(cell);
-        // What is copied stays as it is
-        return new Space(project.isCopy() ? List.of(to, ground) : List.of(from, to, ground));
+        if (kind == Order.Kind.APPLY) {
+            Project project = workshop.current(actor);
+            workshop.checkEdit(actor, project);
+            return new Request(kind, workshop.level(project), project, null);
+        }
+        Entry entry = this.find(player, number, kind == Order.Kind.REDO);
+        if (!entry.owner().equals(player.getUUID()) && !actor.canManage())
+            throw new Refusal("not_yours", entry.ownerName());
+        if (entry.dataVersion() != version())
+            throw new Refusal("other_game_version");
+        return new Request(kind, workshop.level(entry.before()), entry.before(), entry);
     }
 
     /** The one with this number, or the last one of the player. */
-    private Order prepareUndo(ServerPlayer player, @Nullable Integer number, boolean isUndone) throws Refusal {
+    private Entry find(ServerPlayer player, @Nullable Integer number, boolean isUndone) throws Refusal {
         Entry entry = number == null
                 ? history.all().stream()
                         .filter(one -> one.isUndone() == isUndone && one.owner().equals(player.getUUID()))
@@ -215,117 +178,120 @@ public final class Works {
                 throw new Refusal("nothing_to_redo");
             throw new Refusal("nothing_to_undo");
         }
-        if (!entry.owner().equals(player.getUUID()) && !Actor.of(player).canManage())
-            throw new Refusal("not_yours", entry.ownerName());
-        if (entry.dataVersion() != version())
-            throw new Refusal("other_game_version");
-        ServerLevel level = workshop.level(entry.before());
-        Saved saved;
+        return entry;
+    }
+
+    /** Refuses what is too large for one tick: it has to be done by a job. */
+    private Checked prepareAtOnce(Request request) throws Refusal {
+        // A move changes twice what is chosen
+        if (request.entry() != null && request.entry().size() > 2 * Workshop.LARGEST_AT_ONCE)
+            throw new TooLarge("too_large", Workshop.LARGEST_AT_ONCE);
         try {
-            saved = history.read(entry.number(), server.registryAccess());
-        } catch (IOException exception) {
-            Cromlech.LOGGER.error("Entry {} of the history cannot be read", entry.number(), exception);
-            throw new Refusal("cannot_read");
+            Scene scene = new Scene(request.level());
+            Order order = new Preparation(scene, history, server.registryAccess()).prepare(request,
+                    Workshop.LARGEST_AT_ONCE);
+            if (order.chunks().stream().anyMatch(chunk -> Frozen.holds(order.level(), chunk.pack())))
+                throw new Refusal("busy");
+            return Checked.of(order, scene);
+        } catch (RuntimeException defect) {
+            Cromlech.LOGGER.error("What {} would change cannot be worked out", request.project().name(), defect);
+            throw new Refusal("defect");
         }
-        checkEntities(level, saved.changes(), saved.decorations());
-        WorldPalette palette = new WorldPalette(level);
-        Scene scene = new Scene(level);
-        ChangeSet<Content> back = saved.changes().undone(palette, scene::read);
-        // As they are now, and not as they were: the file is what a crash leaves
-        List<Decoration> decorations = new ArrayList<>();
-        List<UUID> gone = new ArrayList<>();
-        List<Cell> ridden = new ArrayList<>();
-        for (Decoration decoration : saved.decorations()) {
-            Entity entity = level.getEntity(decoration.id());
-            // Not taken away under whoever climbed in since: it stays, as it does when a building moves
-            if (entity != null && (entity.isVehicle() || entity.isPassenger())) {
-                ridden.add(Content.cell(entity.blockPosition()));
-                continue;
-            }
-            Decoration there = decoration.undone().now(level);
-            if (there == null)
-                gone.add(decoration.id());
-            else
-                decorations.add(there);
-        }
-        Set<Entity> moved = new HashSet<>();
-        for (Decoration decoration : decorations) {
-            Entity entity = level.getEntity(decoration.id());
-            if (entity != null)
-                moved.add(entity);
-        }
-        List<Cell> changedSince = saved.changes().changedSince(palette, scene::read);
-        Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
-        Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()),
-                pendingBack(palette, back, old.before()), gone);
-        List<Cell> left = Stream
-                .concat(extras.rooms().stream().filter(cell -> !isOpen(palette, scene, cell)), ridden.stream())
-                .toList();
-        return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
-                level, back, decorations, saved.space(), extras,
-                Report.of(level, back, decorations, moved, saved.space(), changedSince, left));
-    }
-
-    /**
-     * Things go on as they were, but for those which come back with what they hold now: a dropper which dropped its
-     * item meanwhile would drop another one.
-     */
-    private static Pending pendingBack(WorldPalette palette, ChangeSet<Content> back, Pending before) {
-        Map<Cell, Cell> containers = new HashMap<>();
-        back.changes().forEach((cell, change) -> {
-            if (change.from() != null && palette.isContainer(change.after()))
-                containers.put(change.from(), cell);
-        });
-        Set<Cell> comeBack = Set.copyOf(containers.values());
-        return before.to(cell -> comeBack.contains(cell) ? null : cell)
-                .and(Pending.of(palette.level(), containers.keySet()).to(containers::get));
-    }
-
-    /** The game reads them a little after the blocks: until then a frame seems to be gone. */
-    private static void checkEntities(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations)
-            throws Refusal {
-        Set<ChunkPos> chunks = Saved.places(changes, decorations);
-        Selection.checkChunks(chunks, level);
-        for (ChunkPos chunk : chunks)
-            if (!level.areEntitiesLoaded(chunk.pack()))
-                throw new Refusal("not_loaded");
     }
 
     private static int version() {
         return SharedConstants.getCurrentVersion().dataVersion().version();
     }
 
-    Order prepare(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
+    private void checkMayApply(ServerPlayer player) throws Refusal {
         if (!Actor.of(player).canApply())
             throw new Refusal("not_allowed");
         if (!cut.isEmpty())
             throw new Refusal("recovering");
-        return switch (kind) {
-            case APPLY -> this.prepareApply(player);
-            case UNDO -> this.prepareUndo(player, number, false);
-            case REDO -> this.prepareUndo(player, number, true);
-        };
     }
 
-    /** What applying would do, without doing it. The player only has to confirm. */
-    public Order look(ServerPlayer player) throws Refusal {
-        Order order = this.prepareApply(player);
+    Order prepare(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
+        this.checkMayApply(player);
+        return this.prepareAtOnce(this.ask(player, kind, number)).order();
+    }
+
+    /** What applying would do, without doing it, or nothing when it is told later. The player only has to confirm. */
+    public @Nullable Checked look(ServerPlayer player) throws Refusal {
+        Request request = this.ask(player, Order.Kind.APPLY, null);
+        try {
+            Checked checked = this.prepareAtOnce(request);
+            this.remember(player, checked.order());
+            return checked;
+        } catch (TooLarge large) {
+            this.queue(player, request, Job.Goal.LOOK, null);
+            return null;
+        }
+    }
+
+    private void remember(ServerPlayer player, Order order) {
         if (Actor.of(player).canApply())
             asked.put(player.getUUID(), order);
-        return order;
+    }
+
+    void tellReport(ServerPlayer player, Checked checked) {
+        this.remember(player, checked.order());
+        Windows.showReport(player, checked);
     }
 
     public Answer request(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
-        Order order = this.prepare(player, kind, number);
-        order.check();
-        this.cancel(player);
-        if (kind == Order.Kind.APPLY)
-            workshop.checkShown(player, order.changes());
-        if (order.report().mustBeConfirmed()) {
-            asked.put(player.getUUID(), order);
-            return new Answer(Outcome.ASKED, order);
+        this.checkMayApply(player);
+        return this.request(player, this.ask(player, kind, number), null);
+    }
+
+    /**
+     * @param told
+     *            what the player agreed with
+     */
+    private Answer request(ServerPlayer player, Request request, @Nullable Order told) throws Refusal {
+        Order order;
+        try {
+            order = this.prepareAtOnce(request).orRefuse();
+        } catch (TooLarge large) {
+            return this.queue(player, request, Job.Goal.CARRY_OUT, told);
         }
-        return this.start(player, order);
+        boolean isAsTold = told != null && order.isAsTold(told);
+        this.cancel(player);
+        if (request.kind() == Order.Kind.APPLY)
+            workshop.checkShown(player, order.changes());
+        if (this.mayStart(player, order, isAsTold)) {
+            this.carryOut(player, order);
+            return new Answer(Outcome.DONE, order);
+        }
+        return this.why(player, order);
+    }
+
+    /** It was not carried out. */
+    private Answer why(ServerPlayer player, Order order) {
+        return new Answer(asked.containsKey(player.getUUID()) ? Outcome.ASKED : Outcome.WAITING, order);
+    }
+
+    void tellWhy(ServerPlayer player, Order order) {
+        Windows.showAnswer(player, this.why(player, order));
+    }
+
+    /** Whether nobody changed the project, or undid the same change, since a player asked for it. */
+    boolean isStillAsked(Request request) {
+        Entry entry = request.entry();
+        return entry == null
+                ? request.project().equals(ProjectStore.of(server).get(request.project().name()))
+                : entry.equals(history.get(entry.number()));
+    }
+
+    /** One after the other: each of them stops a place for a while. */
+    private Answer queue(ServerPlayer player, Request request, Job.Goal goal, @Nullable Order told) throws Refusal {
+        ChangeSet<Content> shown = goal != Job.Goal.LOOK && request.kind() == Order.Kind.APPLY
+                ? workshop.shown(player)
+                : null;
+        this.cancel(player);
+        if (jobs.stream().anyMatch(job -> job.isOf(player.getUUID())))
+            throw new Refusal("still_working");
+        jobs.add(new Job(this, server, player.getUUID(), request, goal, told, shown));
+        return new Answer(Outcome.STARTED, null);
     }
 
     /** The player agrees with what they were told, and only with that. */
@@ -333,14 +299,47 @@ public final class Works {
         Order told = asked.get(player.getUUID());
         if (told == null)
             throw new Refusal("nothing_to_confirm");
-        Order now = this.prepare(player, told.kind(), told.number());
-        if (!now.isLike(told) || !now.before().equals(told.before()))
-            return this.request(player, told.kind(), told.kind() == Order.Kind.APPLY ? null : told.number());
-        now.check();
-        if (now.kind() == Order.Kind.APPLY)
-            workshop.checkShown(player, now.changes());
-        asked.remove(player.getUUID());
-        return this.start(player, now);
+        this.checkMayApply(player);
+        return this.request(player,
+                this.ask(player, told.kind(), told.kind() == Order.Kind.APPLY ? null : (Integer) told.number()), told);
+    }
+
+    /**
+     * Whether an order can be carried out now. Otherwise the player is asked, or it waits until nobody is inside.
+     *
+     * @param isAsTold
+     *            whether the player knows what they may regret
+     */
+    boolean mayStart(ServerPlayer player, Order order, boolean isAsTold) throws Refusal {
+        this.checkMayApply(player);
+        if (!isAsTold && order.report().mustBeConfirmed()) {
+            asked.put(player.getUUID(), order);
+            return false;
+        }
+        List<ServerPlayer> inside = inside(order);
+        if (inside.isEmpty())
+            return true;
+        waiting.put(player.getUUID(), order);
+        tellWaiting(player, inside);
+        return false;
+    }
+
+    void showAgain(ServerPlayer player, ChangeSet<Content> changes) throws Refusal {
+        workshop.showAgain(player, changes);
+    }
+
+    void tellDone(ServerPlayer player, Order order) {
+        Windows.showAnswer(player, new Answer(Outcome.DONE, order));
+    }
+
+    /** Whether the player has a question to answer. */
+    public boolean isAsked(ServerPlayer player) {
+        return asked.containsKey(player.getUUID());
+    }
+
+    /** Whether a large change of the player is under way, or waits for its turn. */
+    public boolean isBusy(ServerPlayer player) {
+        return jobs.stream().anyMatch(job -> job.isOf(player.getUUID()));
     }
 
     /** The answer to a question is no. What already waits still does. */
@@ -351,22 +350,13 @@ public final class Works {
     /** Whether there was something to cancel. */
     public boolean cancel(ServerPlayer player) {
         boolean wasAsked = asked.remove(player.getUUID()) != null;
-        return waiting.remove(player.getUUID()) != null || wasAsked;
+        boolean wasWaiting = waiting.remove(player.getUUID()) != null;
+        boolean wasStarted = jobs.removeIf(job -> job.isOf(player.getUUID()) && job.cancel());
+        return wasAsked || wasWaiting || wasStarted;
     }
 
     public void leave(ServerPlayer player) {
         this.cancel(player);
-    }
-
-    private Answer start(ServerPlayer player, Order order) throws Refusal {
-        List<ServerPlayer> inside = inside(order);
-        if (!inside.isEmpty()) {
-            waiting.put(player.getUUID(), order);
-            tellWaiting(player, inside);
-            return new Answer(Outcome.WAITING, order);
-        }
-        this.carryOut(player, order);
-        return new Answer(Outcome.DONE, order);
     }
 
     /** It goes away by itself: told again as long as it waits. */
@@ -384,75 +374,74 @@ public final class Works {
 
     // --- The world
 
-    void carryOut(ServerPlayer player, Order order) throws Refusal {
+    /**
+     * An order with its place in the history.
+     *
+     * @param old
+     *            what the history knew before
+     */
+    record Numbered(Order order, Saved saved, @Nullable Entry old, Set<ChunkPos> chunks) {
+        Writing writing() {
+            return new Writing(order, saved.entry().step(), chunks);
+        }
+    }
+
+    Numbered number(ServerPlayer player, Order prepared) {
+        // A new one may have found its number long ago
+        Order order = prepared.kind() == Order.Kind.APPLY ? prepared.numbered(history.nextNumber()) : prepared;
         Entry old = history.get(order.number());
         long now = System.currentTimeMillis();
-        Set<ChunkPos> chunks = Saved.chunks(order.changes(), order.decorations());
+        Set<ChunkPos> chunks = order.chunks();
         // The history may be older than the world: after a backup, or when somebody deleted it
         int step = Math.max(history.nextStep(),
                 chunks.stream().mapToInt(chunk -> Mark.of(order.level().getChunk(chunk.x(), chunk.z()))).max().orElse(0)
                         + 1);
         Entry entry = old == null
                 ? new Entry(order.number(), step, player.getUUID(), player.getPlainTextName(), now, false, version(),
-                        order.before(), order.after())
+                        order.before(), order.after(), order.changes().changes().size())
                 : old.flipped(step, now);
-        Saved saved = new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras());
-        // The disk may still need what this file tells: it comes back if the change fails
-        Saved unfinished = null;
+        return new Numbered(order,
+                new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()), old, chunks);
+    }
+
+    /** All of it, now. */
+    void carryOut(ServerPlayer player, Order order) throws Refusal {
+        Numbered numbered = this.number(player, order);
         try {
-            if (history.open().contains(order.number()))
-                unfinished = history.read(order.number(), server.registryAccess());
-            history.write(saved);
+            history.write(numbered.saved());
         } catch (IOException | RuntimeException exception) {
-            Cromlech.LOGGER.error("The history cannot be written: nothing was changed", exception);
-            throw new Refusal("cannot_save");
+            throw this.cannotSave(numbered, exception);
         }
-        List<Decoration> taken = new ArrayList<>();
+        Writing writing = numbered.writing();
         try {
-            for (Decoration decoration : order.decorations()) {
-                Decoration there = decoration.take(order.level());
-                if (there != null)
-                    taken.add(there);
-            }
-            order.changes().changes().forEach((cell, change) -> change.after().write(order.level(), Content.pos(cell)));
-            order.extras().after().put(order.level(), order.changes().changes().keySet());
-            Comparators.tell(order.level(), order.changes());
-            taken.forEach(decoration -> decoration.put(order.level(), step));
-            chunks.forEach(chunk -> Mark.set(order.level().getChunk(chunk.x(), chunk.z()), step));
+            writing.advance(System.nanoTime() + Writing.FOREVER);
         } catch (RuntimeException failure) {
-            Cromlech.LOGGER.error("The change failed: everything is put back", failure);
-            this.putBack(order, taken);
-            this.forget(order.number(), old, unfinished);
-            throw new Refusal("failed");
+            throw this.putBack(numbered, writing, failure);
         }
+        this.settle(numbered);
+    }
+
+    Refusal cannotSave(Numbered numbered, Exception exception) {
+        Cromlech.LOGGER.error("The history cannot be written: nothing was changed", exception);
+        history.drop(numbered.order().number(), numbered.old());
+        return new Refusal("cannot_save");
+    }
+
+    Refusal putBack(Numbered numbered, Writing writing, RuntimeException failure) {
+        Cromlech.LOGGER.error("The change failed: everything is put back", failure);
+        writing.putBack();
+        history.drop(numbered.order().number(), numbered.old());
+        return new Refusal("failed");
+    }
+
+    /** The world is changed: the disk has to know it now. */
+    void settle(Numbered numbered) {
+        Order order = numbered.order();
         this.closeMenus(order.level());
         leaving.remove(order.number());
-        unsaved.put(order.number(), Done.of(saved, order.level()));
-        this.follow(entry);
-    }
-
-    private void forget(int number, @Nullable Entry old, @Nullable Saved unfinished) {
-        if (unfinished == null) {
-            history.drop(number, old);
-            return;
-        }
-        try {
-            history.write(unfinished);
-        } catch (IOException exception) {
-            Cromlech.LOGGER.error("Entry {} of the history could not be put back", number, exception);
-        }
-    }
-
-    private void putBack(Order order, List<Decoration> taken) {
-        for (Decoration decoration : taken) {
-            Entity moved = order.level().getEntity(decoration.id());
-            if (moved != null)
-                Decoration.takeAway(moved);
-        }
-        order.changes().changes().forEach((cell, change) -> change.before().write(order.level(), Content.pos(cell)));
-        order.extras().before().put(order.level(), order.changes().changes().keySet());
-        Comparators.tell(order.level(), order.changes());
-        taken.forEach(decoration -> decoration.putBack(order.level()));
+        history.settle(order.number());
+        unsaved.put(order.number(), Done.of(numbered.saved(), order.level(), numbered.chunks()));
+        this.follow(numbered.saved().entry());
     }
 
     /** A chest which is not there any more must not be emptied. */
@@ -472,10 +461,17 @@ public final class Works {
     // --- The disk
 
     public void tick() {
-        if (!cut.isEmpty())
+        // It may be about the same place
+        if (!cut.isEmpty() && jobs.isEmpty())
             this.finishCut();
         for (Map.Entry<UUID, Order> one : List.copyOf(waiting.entrySet()))
             this.tryAgain(one.getKey(), one.getValue());
+        if (!jobs.isEmpty() && jobs.getFirst().tick())
+            jobs.removeFirst();
+        jobs.stream().skip(1).forEach(Job::tellItWaits);
+        // Its file may be about to change: it is closed later
+        if (!jobs.isEmpty() && jobs.getFirst().isSavedOrWritten())
+            return;
         if (!unsaved.isEmpty() && server.getTickCount() % TICKS_PER_SECOND == 0 && Util.getMillis() >= nextSave
                 && !isSavingOff())
             this.save(false);
@@ -499,15 +495,25 @@ public final class Works {
                 tellWaiting(player, inside);
             return;
         }
+        // Its turn comes after the large ones
+        if (order.chunks().stream().anyMatch(chunk -> Frozen.holds(order.level(), chunk.pack())))
+            return;
         waiting.remove(id);
         try {
-            Order now = this.prepare(player, order.kind(),
+            this.checkMayApply(player);
+            Request request = this.ask(player, order.kind(),
                     order.kind() == Order.Kind.APPLY ? null : (Integer) order.number());
-            if (!now.isLike(order) || !now.before().equals(order.before()))
+            Order now;
+            try {
+                now = this.prepareAtOnce(request).orRefuse();
+            } catch (TooLarge large) {
+                this.queue(player, request, Job.Goal.CARRY_OUT_AFTER_WAITING, order);
+                return;
+            }
+            if (!now.isAsTold(order))
                 throw new Refusal("changed_while_waiting");
-            now.check();
             this.carryOut(player, now);
-            player.sendOverlayMessage(Windows.done(now));
+            this.tellDone(player, now);
         } catch (Refusal refusal) {
             player.sendSystemMessage(refusal.getReason().copy().withStyle(ChatFormatting.RED));
         }
@@ -639,6 +645,8 @@ public final class Works {
 
     /** The server stops: what the disk has is closed, and the rest is finished at the next start. */
     public void close() {
+        jobs.forEach(Job::finish);
+        jobs.clear();
         saving.forEach((number, one) -> unsaved.putIfAbsent(number, one.done()));
         saving.clear();
         try {
@@ -661,36 +669,45 @@ public final class Works {
             Cromlech.LOGGER.error("Entry {} of the history was cut in a dimension which is gone",
                     saved.entry().number());
             cut.removeFirst();
+            cutChunks = null;
             return;
         }
+        if (cutChunks == null)
+            cutChunks = saved.chunks();
+        Set<ChunkPos> chunks = cutChunks;
         boolean isLoaded = true;
-        for (ChunkPos chunk : saved.chunks()) {
+        for (ChunkPos chunk : chunks) {
             level.getChunkSource().addTicketWithRadius(TicketType.PORTAL, chunk, RADIUS_WITH_ENTITIES);
             LevelChunk there = level.getChunkSource().getChunkNow(chunk.x(), chunk.z());
             isLoaded &= there != null && level.areEntitiesLoaded(chunk.pack());
         }
         if (!isLoaded)
             return;
-        int written = finish(level, saved);
+        int written = finish(level, saved, chunks);
+        cutChunks = null;
         Cromlech.LOGGER.info("Entry {} of the history was cut by a crash: finished, {} blocks written",
                 saved.entry().number(), written);
         cut.removeFirst();
-        unsaved.put(saved.entry().number(), Done.of(saved, level));
+        unsaved.put(saved.entry().number(), Done.of(saved, level, chunks));
         this.follow(saved.entry());
     }
 
     /** Writes what the disk did not have, and nothing else: somebody may have taken an item from the rest since. */
-    private static int finish(ServerLevel level, Saved saved) {
+    private static int finish(ServerLevel level, Saved saved, Set<ChunkPos> chunks) {
         int step = saved.entry().step();
         boolean isMarked = saved.extras() != null;
         WorldPalette palette = new WorldPalette(level);
-        Set<Cell> written = new HashSet<>();
+        CellSet written = new CellSet();
+        Set<ChunkPos> known = new HashSet<>();
+        for (ChunkPos chunk : chunks)
+            if (Mark.of(level.getChunk(chunk.x(), chunk.z())) >= step)
+                known.add(chunk);
         for (Map.Entry<Cell, ChangeSet.Change<Content>> one : saved.changes().changes().entrySet()) {
             Cell cell = one.getKey();
             ChangeSet.Change<Content> change = one.getValue();
             // The first versions left no mark. When both look the same, only what they hold could tell
             if (isMarked
-                    ? Mark.of(level.getChunk(cell.x() >> 4, cell.z() >> 4)) >= step
+                    ? known.contains(new ChunkPos(cell.x() >> 4, cell.z() >> 4))
                     : palette.matches(Content.read(level, Content.pos(cell)), change.after())
                             && !palette.matches(change.before(), change.after()))
                 continue;
@@ -698,16 +715,16 @@ public final class Works {
             written.add(cell);
         }
         if (isMarked) {
-            saved.extras().after().to(cell -> written.contains(cell) ? cell : null).put(level, written);
+            saved.extras().after().to(cell -> written.contains(cell) ? cell : null).put(level, chunks, written);
             for (UUID id : saved.extras().gone()) {
                 Entity entity = level.getEntity(id);
                 if (entity != null && Mark.of(entity) < step)
                     Decoration.takeAway(entity);
             }
         }
-        Comparators.tell(level, saved.changes());
+        Comparators.tell(level, Touched.of(saved.changes()).signals());
         saved.decorations().forEach(decoration -> decoration.recover(level, step, isMarked));
-        for (ChunkPos chunk : saved.chunks()) {
+        for (ChunkPos chunk : chunks) {
             LevelChunk there = level.getChunk(chunk.x(), chunk.z());
             Mark.set(there, Math.max(step, Mark.of(there)));
         }

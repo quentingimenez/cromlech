@@ -17,6 +17,7 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /** A block and all it holds: the items of a chest, the text of a sign. It does not know its place. */
@@ -34,9 +35,20 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
         return new Cell(pos.getX(), pos.getY(), pos.getZ());
     }
 
-    /** Around all of them. */
+    /** Around all of them, or a place with nothing in it. */
     public static AABB box(Collection<Cell> cells) {
-        return cells.stream().map(cell -> new AABB(pos(cell))).reduce(AABB::minmax).orElseThrow();
+        int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
+        int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+        for (Cell cell : cells) {
+            int[] place = {cell.x(), cell.y(), cell.z()};
+            for (int axis = 0; axis < 3; axis++) {
+                low[axis] = Math.min(low[axis], place[axis]);
+                high[axis] = Math.max(high[axis], place[axis] + 1);
+            }
+        }
+        return cells.isEmpty()
+                ? AABB.ofSize(Vec3.ZERO, 0, 0, 0)
+                : new AABB(low[0], low[1], low[2], high[0], high[1], high[2]);
     }
 
     public static Content read(ServerLevel level, BlockPos pos) {
@@ -48,9 +60,12 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
     /** The game drops an item which it cannot write: a stack which is too large, for instance. */
     public static boolean canBeSaved(ServerLevel level, BlockPos pos) {
         BlockEntity holder = level.getBlockEntity(pos);
+        return holder == null || canBeSaved(holder, level);
+    }
+
+    static boolean canBeSaved(BlockEntity holder, ServerLevel level) {
         ProblemReporter.Collector problems = new ProblemReporter.Collector();
-        if (holder != null)
-            holder.saveWithFullMetadata(TagValueOutput.createWithContext(problems, level.registryAccess()));
+        holder.saveWithFullMetadata(TagValueOutput.createWithContext(problems, level.registryAccess()));
         return !problems.hasAnyProblems();
     }
 

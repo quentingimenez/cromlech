@@ -13,7 +13,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Function;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -52,14 +51,14 @@ public record Pending(List<SavedTick<Block>> blocks, List<SavedTick<Fluid>> liqu
                     EVENT.listOf().optionalFieldOf("events", List.of()).forGetter(Pending::events))
             .apply(instance, Pending::new));
 
-    private static Set<ChunkPos> chunks(Set<Cell> cells) {
-        return cells.stream().map(cell -> new ChunkPos(cell.x() >> 4, cell.z() >> 4)).collect(Collectors.toSet());
-    }
-
-    public static Pending of(ServerLevel level, Set<Cell> cells) {
+    /**
+     * @param chunks
+     *            those of the cells
+     */
+    public static Pending of(ServerLevel level, Set<ChunkPos> chunks, Set<Cell> cells) {
         List<SavedTick<Block>> blocks = new ArrayList<>();
         List<SavedTick<Fluid>> liquids = new ArrayList<>();
-        for (ChunkPos chunk : chunks(cells)) {
+        for (ChunkPos chunk : chunks) {
             ChunkAccess.PackedTicks all = level.getChunk(chunk.x(), chunk.z())
                     .getTicksForSerialization(level.getGameTime());
             blocks.addAll(all.blocks());
@@ -109,8 +108,8 @@ public record Pending(List<SavedTick<Block>> blocks, List<SavedTick<Fluid>> liqu
     }
 
     /** Instead of whatever was to happen to these blocks. */
-    public void put(ServerLevel level, Set<Cell> cells) {
-        for (ChunkPos chunk : chunks(cells)) {
+    public void put(ServerLevel level, Set<ChunkPos> chunks, Set<Cell> cells) {
+        for (ChunkPos chunk : chunks) {
             LevelChunk there = level.getChunk(chunk.x(), chunk.z());
             forget(there.getBlockTicks(), cells);
             forget(there.getFluidTicks(), cells);

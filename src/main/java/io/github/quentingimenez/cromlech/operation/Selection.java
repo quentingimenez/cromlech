@@ -36,7 +36,22 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
 /** The blocks a project chooses in the world as it is now. */
-public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cells) {
+public record Selection(Shape shape, Set<Cell> cells) {
+    /** What the points draw, before looking at each block. */
+    public record Shape(Set<Column> columns, int bottom, int top) {
+        boolean holds(BlockPos pos) {
+            return pos.getY() >= bottom && pos.getY() <= top && columns.contains(new Column(pos.getX(), pos.getZ()));
+        }
+
+        Shape moved(Cell by) {
+            if (by.equals(Cell.ZERO))
+                return this;
+            ColumnSet moved = new ColumnSet();
+            columns.forEach(column -> moved.add(column.x() + by.x(), column.z() + by.z()));
+            return new Shape(moved, bottom + by.y(), top + by.y());
+        }
+    }
+
     /** The blocks next to the chosen ones tell which air is a room. */
     private static final int NEXT = 1;
 
@@ -45,15 +60,18 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         List<BlockPos> points = project.points();
         if (points.size() < 2)
             throw new Refusal("too_few_points", points.size(), project.kind() == ShapeKind.BOX ? 2 : 3);
-        Set<Column> columns = columns(project, level, largestVolume);
-        checkLoaded(columns, NEXT, level);
+        Set<Column> columns = columns(project, scene, largestVolume);
+        int lowest = project.height().map(Height::bottom)
+                .orElseGet(() -> points.stream().mapToInt(BlockPos::getY).min().orElseThrow());
+        prepare(scene, columns, NEXT, lowest - NEXT, project.height().map(Height::top).orElse(level.getMaxY()) + NEXT);
         // They may be anywhere, whatever the shape
-        checkLoaded(project.added().stream().map(pos -> Content.cell(pos).column()).toList(), NEXT, level);
+        for (BlockPos pos : project.added())
+            prepare(scene, Set.of(Content.cell(pos).column()), NEXT, pos.getY() - NEXT, pos.getY() + NEXT);
         Predicate<BlockPos> isLeft = left(project, scene);
-        Height height = project.height().orElseGet(() -> guessHeight(points, columns, scene, isLeft));
+        Height height = project.height().orElseGet(() -> guessHeight(points, columns, scene, isLeft, largestVolume));
         long volume = columns.size() * (height.top() - (long) height.bottom() + 1);
         if (volume > largestVolume)
-            throw new Refusal("too_large", volume, largestVolume);
+            throw new TooLarge("too_large", largestVolume);
 
         CellSet cells = new CellSet();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
@@ -63,7 +81,25 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
                     cells.add(column.x(), y, column.z());
         project.removed().forEach(one -> cells.remove(Content.cell(one)));
         project.added().forEach(one -> cells.add(Content.cell(one)));
-        return new Selection(columns, height.bottom(), height.top(), cells);
+        return new Selection(new Shape(columns, height.bottom(), height.top()), cells);
+    }
+
+    public Set<Column> columns() {
+        return shape.columns();
+    }
+
+    public int bottom() {
+        return shape.bottom();
+    }
+
+    public int top() {
+        return shape.top();
+    }
+
+    /** Whether a block is chosen, without looking at the others. */
+    static boolean isChosen(Project project, Shape shape, Scene scene, BlockPos pos) {
+        return project.added().contains(pos)
+                || shape.holds(pos) && !project.removed().contains(pos) && !left(project, scene).test(pos);
     }
 
     /** Whether a block is not of the building: ignored everywhere, or there before it came, and still there. */
@@ -86,30 +122,31 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
     }
 
     /** Reading a far place would load it, or even create it, and stop the server for seconds. */
-    public static void checkLoaded(Collection<Column> columns, ServerLevel level) throws Refusal {
-        checkLoaded(columns, 0, level);
+    public static void checkChunks(Set<ChunkPos> chunks, ServerLevel level) throws Refusal {
+        ChunkPos missing = new Scene(level).prepare(chunks, 0, 0);
+        if (missing != null)
+            throw new NotLoaded(missing);
     }
 
     /**
+     * Makes these columns ready to be read, between two heights.
+     *
      * @param around
-     *            how far around these columns, less than a chunk
+     *            how far around them, less than a chunk
      */
-    static void checkLoaded(Collection<Column> columns, int around, ServerLevel level) throws Refusal {
+    public static void prepare(Scene scene, Collection<Column> columns, int around, int bottom, int top)
+            throws Refusal {
         Set<ChunkPos> chunks = new HashSet<>();
         for (Column column : columns)
             for (int x = column.x() - around >> 4; x <= column.x() + around >> 4; x++)
                 for (int z = column.z() - around >> 4; z <= column.z() + around >> 4; z++)
                     chunks.add(new ChunkPos(x, z));
-        checkChunks(chunks, level);
+        ChunkPos missing = scene.prepare(chunks, bottom, top);
+        if (missing != null)
+            throw new NotLoaded(missing);
     }
 
-    public static void checkChunks(Set<ChunkPos> chunks, ServerLevel level) throws Refusal {
-        for (ChunkPos chunk : chunks)
-            if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null)
-                throw new NotLoaded(chunk);
-    }
-
-    private static Set<Column> columns(Project project, ServerLevel level, int largestVolume) throws Refusal {
+    private static Set<Column> columns(Project project, Scene scene, int largestVolume) throws Refusal {
         List<Column> corners = project.points().stream().map(pos -> new Column(pos.getX(), pos.getZ())).toList();
         if (project.kind() == ShapeKind.POLYGON) {
             Optional<Polygon.Problem> problem = Polygon.check(corners);
@@ -117,12 +154,12 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
                 throw new Refusal("polygon." + problem.get().name().toLowerCase(Locale.ROOT));
             // Before it is told to be too far: no walk would help
             if (Polygon.area(corners) > largestVolume)
-                throw new Refusal("polygon.too_large");
+                throw new TooLarge("polygon.too_large");
             // Asked again each second as long as they are too far: the other columns can wait
-            checkLoaded(corners, NEXT, level);
+            checkLoaded(scene, corners);
             Set<Column> columns = Polygon.columns(corners, largestVolume);
             if (columns.size() > largestVolume)
-                throw new Refusal("polygon.too_large");
+                throw new TooLarge("polygon.too_large");
             return columns;
         }
         int west = corners.stream().mapToInt(Column::x).min().orElseThrow();
@@ -131,8 +168,8 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         int south = corners.stream().mapToInt(Column::z).max().orElseThrow();
         long area = (east - (long) west + 1) * (south - (long) north + 1);
         if (area > largestVolume)
-            throw new Refusal("too_large", area, largestVolume);
-        checkLoaded(corners, NEXT, level);
+            throw new TooLarge("too_large", largestVolume);
+        checkLoaded(scene, corners);
         ColumnSet columns = new ColumnSet();
         for (int x = west; x <= east; x++)
             for (int z = north; z <= south; z++)
@@ -140,14 +177,20 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
         return columns;
     }
 
+    private static void checkLoaded(Scene scene, List<Column> corners) throws Refusal {
+        prepare(scene, corners, NEXT, scene.level().getMinY(), scene.level().getMinY());
+    }
+
     // From the lowest point up to the first layer with nothing in it: the points are often all on the ground
     private static Height guessHeight(List<BlockPos> points, Set<Column> columns, Scene scene,
-            Predicate<BlockPos> isLeft) {
+            Predicate<BlockPos> isLeft, int largestVolume) {
         int bottom = points.stream().mapToInt(BlockPos::getY).min().orElseThrow();
         int highest = points.stream().mapToInt(BlockPos::getY).max().orElseThrow();
+        // One layer more than allowed is enough to refuse it
+        int enough = Math.max(highest, bottom + largestVolume / columns.size());
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        return new Height(bottom,
-                Layers.top(highest, scene.level().getMaxY(), y -> columns.stream().anyMatch(column -> {
+        return new Height(bottom, Layers.top(highest, Math.min(scene.level().getMaxY(), enough),
+                y -> columns.stream().anyMatch(column -> {
                     pos.set(column.x(), y, column.z());
                     return !scene.state(pos).isAir() && !isLeft.test(pos);
                 })));
@@ -155,6 +198,6 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
 
     /** What the building turns around, in half blocks. */
     public Cell pivot() {
-        return Motion.pivot(columns);
+        return Motion.pivot(shape.columns());
     }
 }

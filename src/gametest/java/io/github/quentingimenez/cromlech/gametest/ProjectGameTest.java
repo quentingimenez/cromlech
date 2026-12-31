@@ -5,12 +5,12 @@ package io.github.quentingimenez.cromlech.gametest;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
+import io.github.quentingimenez.cromlech.Limits;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Runs;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Selection;
-import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Height;
@@ -130,8 +130,8 @@ public class ProjectGameTest {
         helper.assertTrue(Previews.countDrawn(viewer.player) > 0, "The points must stay drawn");
         viewer.edit(Edit.resetMotion());
 
-        viewer.cannot("too_large", () -> viewer.workshop()
-                .plan(project.withHeight(Optional.of(new Height(bottom, bottom + Workshop.LARGEST_VOLUME)))));
+        viewer.cannot("too_large", () -> viewer.workshop().plan(
+                project.withHeight(Optional.of(new Height(bottom, bottom + Limits.current().largestSelection())))));
         viewer.cannot("too_large", () -> viewer.workshop().plan(project.withPoints(
                 List.of(new BlockPos(-30_000_000, 60, -30_000_000), new BlockPos(30_000_000, 60, 30_000_000)))));
         viewer.cannot("too_few_points", () -> viewer.workshop().plan(project.withPoints(List.of())));
@@ -178,7 +178,9 @@ public class ProjectGameTest {
 
     @GameTest
     public void farProjectIsDrawnOnceLoaded(GameTestHelper helper) {
-        BlockPos stone = new BlockPos(1, 1, 1);
+        // It arrives at the edge of a chunk: the next one is needed too
+        BlockPos start = helper.absolutePos(BlockPos.ZERO).east(5000);
+        BlockPos stone = new BlockPos(15 - (start.getX() & 15), 30, 5 - (start.getZ() & 15));
         helper.setBlock(stone, Blocks.STONE);
         Viewer viewer = Viewer.builder(helper);
         viewer.box(stone, stone.above());
@@ -187,7 +189,11 @@ public class ProjectGameTest {
         BlockPos arrival = helper.absolutePos(stone).east(5000);
         helper.getLevel().getChunk(arrival);
         viewer.workshop().tick();
+        helper.assertTrue(Previews.countDrawn(viewer.player) == points, "Drawn without the next chunk");
+        helper.getLevel().getChunk(arrival.east());
+        viewer.workshop().tick();
         helper.assertTrue(Previews.countDrawn(viewer.player) > points, "The outlines are not drawn");
+        helper.setBlock(stone, Blocks.AIR);
         Viewer.leave(viewer);
         helper.succeed();
     }

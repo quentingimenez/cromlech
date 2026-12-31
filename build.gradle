@@ -114,6 +114,10 @@ tasks.named("runGameTest") {
 	doFirst {
 		// Otherwise what the tests of last time built is still there
 		delete "build/run/gameTest/world"
+		// The tests all use the same history, and do hundreds of changes at the same time
+		def limits = file("build/run/gameTest/config/cromlech.properties")
+		limits.parentFile.mkdirs()
+		limits.text = "history_changes=1000\n"
 		gameTestReport.delete()
 		gameTestReport.parentFile.mkdirs()
 	}

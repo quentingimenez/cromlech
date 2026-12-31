@@ -26,6 +26,10 @@ public record Height(int bottom, int top) {
         }
     }
 
+    public Height moved(int up) {
+        return new Height(bottom + up, top + up);
+    }
+
     public boolean isInAWorld() {
         return bottom >= LOWEST && top <= HIGHEST;
     }

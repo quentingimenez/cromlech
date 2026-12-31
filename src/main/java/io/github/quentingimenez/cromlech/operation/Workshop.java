@@ -4,8 +4,10 @@
 package io.github.quentingimenez.cromlech.operation;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.Limits;
 import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.preview.Cover;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.OutlineStyle;
@@ -22,7 +24,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -36,8 +40,16 @@ import org.jetbrains.annotations.Nullable;
  * the rights each time. Only for the thread of the server.
  */
 public final class Workshop {
-    /** The most blocks, air included, a selection may hold: some tenths of a second for the server. */
-    public static final int LARGEST_VOLUME = 1_000_000;
+    /**
+     * The most blocks, air included, which are worked out and changed at once. Larger ones are worked out beside the
+     * server.
+     */
+    public static final int LARGEST_AT_ONCE = 4096;
+    /** How long the server copies what is read beside it, at each tick. */
+    private static final long NANOS_TO_COPY = 5_000_000;
+    /** While the wheel turns, only the outlines follow: the blocks come once it rests. */
+    private static final int TICKS_OF_REST = 5;
+    private static final int TICKS_BETWEEN_REMINDERS = 20;
     private static final int MOST_PROJECTS = 100;
     private static final Pattern NAME = Pattern.compile("[a-z0-9_-]{1,32}");
     private static @Nullable Workshop current = null;
@@ -169,7 +181,7 @@ public final class Workshop {
             // The numbers change when one is added or removed
             if (session.heldPoint != Session.NOTHING_HELD && changed.points().size() != project.points().size())
                 session.heldPoint = changed.points().indexOf(project.points().get(session.heldPoint));
-            this.redraw(player.getUUID(), known);
+            this.redraw(player.getUUID(), known, pushing);
         }
         return changed;
     }
@@ -187,19 +199,31 @@ public final class Workshop {
             this.replace(now, now.movedTo(to), null, null);
     }
 
+    /** What the player saw of the project as it is, or nothing when they only saw it before. */
+    public @Nullable ChangeSet<Content> shown(ServerPlayer player) throws Refusal {
+        if (this.isStudying(player))
+            throw new Refusal("still_working");
+        return this.session(player.getUUID()).shown;
+    }
+
     /** What the player saw is what will be done: otherwise they see it again first. */
     public void checkShown(ServerPlayer player, ChangeSet<Content> changes) throws Refusal {
-        ChangeSet<Content> shown = this.session(player.getUUID()).shown;
-        if (shown == null || shown.isLike(changes, new WorldPalette(player.level()), false))
-            return;
+        ChangeSet<Content> shown = this.shown(player);
+        if (shown != null && !shown.isLike(changes, new WorldPalette(player.level()), false))
+            this.showAgain(player, changes);
+    }
+
+    /** The place changed since the player looked at it. */
+    public void showAgain(ServerPlayer player, ChangeSet<Content> changes) throws Refusal {
         this.redraw(player.getUUID());
         this.session(player.getUUID()).shown = changes;
         throw new Refusal("changed_since_shown");
     }
 
+    /** What a project would change, when it is small enough to know it at once. */
     public Plan plan(Project project) throws Refusal {
         try {
-            return Plan.of(project, new Scene(this.level(project)), LARGEST_VOLUME);
+            return Plan.of(project, new Scene(this.level(project)), LARGEST_AT_ONCE);
         } catch (RuntimeException defect) {
             // Every step of the wheel and every arrival of a player goes through here: a defect must not stop the
             // server
@@ -213,6 +237,12 @@ public final class Workshop {
         if (level == null)
             throw new Refusal("no_such_dimension", project.dimension().identifier().toString());
         return level;
+    }
+
+    /** Whether the player waits to see what would change. */
+    public boolean isStudying(ServerPlayer player) {
+        Session session = this.session(player.getUUID());
+        return session.study != null && session.mode != PreviewMode.BEFORE;
     }
 
     // --- The wand
@@ -261,7 +291,7 @@ public final class Workshop {
         Actor actor = Actor.of(player);
         Project project = this.current(actor);
         this.checkEdit(actor, project);
-        this.plan(project);
+        this.checkWhole(player, project);
         return project;
     }
 
@@ -275,7 +305,21 @@ public final class Workshop {
                 : Edit.move(by, project.isCopy());
         Project changed = edit.apply(project);
         // A refusal comes before any change: the preview would otherwise go back to before
-        return this.replace(project, changed, this.plan(changed), player);
+        return this.replace(project, changed, this.checkWhole(player, changed), player);
+    }
+
+    /** What it would change, or nothing when it is large: then only its outlines are looked at. */
+    private @Nullable Plan checkWhole(ServerPlayer player, Project project) throws Refusal {
+        try {
+            return this.plan(project);
+        } catch (TooLarge large) {
+            Sketch known = this.session(player.getUUID()).sketch;
+            Sketch sketch = known == null ? null : known.on(project);
+            if (sketch == null)
+                throw new Refusal("still_working");
+            sketch.check(this.level(project));
+            return null;
+        }
     }
 
     /** Undoes what was pushed. */
@@ -287,17 +331,28 @@ public final class Workshop {
     public boolean toggleBlock(ServerPlayer player, BlockPos pos) throws Refusal {
         Actor actor = Actor.of(player);
         Project project = this.current(actor);
-        boolean isIn = this.isChosen(project, pos);
+        Selection.Shape shape = this.shape(player, project);
+        Scene scene = new Scene(this.level(project));
+        // Reading a far place would load it
+        if (!scene.level().isLoaded(pos))
+            throw new NotLoaded(ChunkPos.containing(pos));
+        boolean isIn = Selection.isChosen(project, shape, scene, pos);
         // Back to what the shape says: nothing to remember, and nothing to draw
         Edit forget = Edit.forgetBlock(pos);
-        boolean isEnough = this.isChosen(forget.apply(project), pos) != isIn;
+        boolean isEnough = Selection.isChosen(forget.apply(project), shape, scene, pos) != isIn;
         this.edit(actor, project.name(), isEnough ? forget : Edit.chooseBlock(pos, !isIn));
         return !isIn;
     }
 
-    private boolean isChosen(Project project, BlockPos pos) throws Refusal {
-        return Selection.of(project, new Scene(this.level(project)), LARGEST_VOLUME).cells()
-                .contains(Content.cell(pos));
+    private Selection.Shape shape(ServerPlayer player, Project project) throws Refusal {
+        try {
+            return Selection.of(project, new Scene(this.level(project)), LARGEST_AT_ONCE).shape();
+        } catch (TooLarge large) {
+            Sketch known = this.session(player.getUUID()).sketch;
+            if (known == null || !known.isShapeOf(project))
+                throw new Refusal("still_working");
+            return known.shape();
+        }
     }
 
     // --- What each player sees
@@ -321,12 +376,20 @@ public final class Workshop {
                 throw new Refusal("needs_flight");
             if (!player.level().dimension().equals(project.dimension()))
                 throw new Refusal("other_dimension", project.dimension().identifier().toString());
-            plan = this.plan(project);
+            plan = this.planOrNothing(project);
         }
         Session session = this.session(player.getUUID());
         session.mode = mode;
         this.setShown(player.getUUID(), true);
-        this.redraw(player.getUUID(), plan);
+        this.redraw(player.getUUID(), plan, null);
+    }
+
+    private @Nullable Plan planOrNothing(Project project) throws Refusal {
+        try {
+            return this.plan(project);
+        } catch (TooLarge large) {
+            return null;
+        }
     }
 
     public void hide(ServerPlayer player) {
@@ -352,14 +415,15 @@ public final class Workshop {
 
     /** Draws again what an online player sees. */
     public void redraw(UUID id) {
-        this.redraw(id, null);
+        this.redraw(id, null, null);
     }
 
-    private void redraw(UUID id, @Nullable Plan known) {
+    private void redraw(UUID id, @Nullable Plan known, @Nullable ServerPlayer pushing) {
         ServerPlayer player = server.getPlayerList().getPlayer(id);
         if (player == null)
             return;
         Session session = this.session(id);
+        session.stopStudy();
         PlayerSettings settings = this.store().settings(id);
         Project project = settings.project().map(this.store()::get).orElse(null);
         if (!settings.isShown() || project == null || !Actor.of(player).canSee(project)
@@ -368,23 +432,81 @@ public final class Workshop {
             session.mode = PreviewMode.BEFORE;
             session.heldPoint = Session.NOTHING_HELD;
             session.missing = null;
+            session.sketch = null;
             Previews.clear(player);
             return;
         }
-        Plan plan = known;
         session.missing = null;
         try {
-            if (plan == null)
-                plan = this.plan(project);
+            this.show(player, project, Picture.of(known == null ? this.plan(project) : known, session.mode));
+        } catch (TooLarge large) {
+            this.study(player, project, pushing == player ? TICKS_OF_REST : 0);
         } catch (Refusal unfinished) {
-            // Not enough points yet: they are drawn alone
-            Carrying.letGo(player);
-            session.mode = PreviewMode.BEFORE;
-            session.missing = unfinished instanceof NotLoaded far ? far.getChunk() : null;
+            this.showUnfinished(player, project, unfinished);
         }
-        if (session.mode != PreviewMode.BEFORE && plan != null)
-            session.shown = plan.changes();
-        Previews.show(player, project, plan, session.mode, settings, session.heldPoint);
+    }
+
+    private void show(ServerPlayer player, Project project, Picture picture) {
+        Session session = this.session(player.getUUID());
+        session.sketch = picture.sketch();
+        if (session.mode != PreviewMode.BEFORE)
+            session.shown = picture.changes();
+        Previews.show(player, project, picture.sketch(), picture.cover(), session.mode,
+                this.store().settings(player.getUUID()), session.heldPoint);
+    }
+
+    /** Not enough points yet, for instance: they are drawn alone. */
+    private void showUnfinished(ServerPlayer player, Project project, Refusal unfinished) {
+        Session session = this.session(player.getUUID());
+        Carrying.letGo(player);
+        session.mode = PreviewMode.BEFORE;
+        session.sketch = null;
+        session.missing = unfinished instanceof NotLoaded far ? far.getChunk() : null;
+        Previews.show(player, project, null, Cover.none(player.level()), session.mode,
+                this.store().settings(player.getUUID()), session.heldPoint);
+    }
+
+    /** Works it out beside the server. Meanwhile, the player sees what is known already. */
+    private void study(ServerPlayer player, Project project, int rest) {
+        Session session = this.session(player.getUUID());
+        PreviewMode mode = session.mode;
+        session.sketch = session.sketch == null ? null : session.sketch.on(project);
+        // Without the outlines, the blocks seen until now have nothing to do with the project any more
+        Previews.show(player, project, session.sketch, session.sketch == null ? Cover.none(player.level()) : null, mode,
+                this.store().settings(player.getUUID()), session.heldPoint);
+        session.study = new Study<>(Study.LOOKS, player.level(), server.getTickCount() + rest, chunk -> {
+        }, scene -> Picture.of(Plan.of(project, scene, Limits.current().largestSelection()), mode),
+                picture -> this.show(player, project, picture), refusal -> {
+                    // Asked for since: otherwise the points alone tell enough
+                    if (mode != PreviewMode.BEFORE)
+                        player.sendOverlayMessage(refusal.getReason().copy().withStyle(ChatFormatting.RED));
+                    this.showUnfinished(player, project, refusal);
+                });
+    }
+
+    /** Goes on with what is worked out beside the server. */
+    public void tickStudies() {
+        long deadline = System.nanoTime() + NANOS_TO_COPY;
+        int now = server.getTickCount();
+        for (Map.Entry<UUID, Session> one : List.copyOf(sessions.entrySet())) {
+            Session session = one.getValue();
+            Study<?> study = session.study;
+            if (study == null)
+                continue;
+            ServerPlayer player = server.getPlayerList().getPlayer(one.getKey());
+            // Nobody waits for it any more: it would keep a thread for ever
+            if (player == null) {
+                session.stopStudy();
+                continue;
+            }
+            if (study.tick(now, deadline)) {
+                // What it ended with may have started another one
+                if (session.study == study)
+                    session.study = null;
+            } else if (study.age(now) % TICKS_BETWEEN_REMINDERS == TICKS_BETWEEN_REMINDERS / 2
+                    && !Carrying.isCarrying(player))
+                player.sendOverlayMessage(Component.translatable("cromlech.work.looking"));
+        }
     }
 
     /** Once a second. */
@@ -413,6 +535,7 @@ public final class Workshop {
     }
 
     public void leave(ServerPlayer player) {
+        this.session(player.getUUID()).stopStudy();
         Previews.forget(player);
         works.leave(player);
         sessions.remove(player.getUUID());

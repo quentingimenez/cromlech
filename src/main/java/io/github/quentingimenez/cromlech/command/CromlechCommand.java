@@ -14,6 +14,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.apply.Checked;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.gui.Windows;
@@ -315,7 +316,9 @@ public final class CromlechCommand {
 
     private static void addWorks(LiteralArgumentBuilder<CommandSourceStack> root) {
         root.then(literal("report").executes(run((workshop, player, context) -> {
-            Windows.showReport(player, workshop.works().look(player));
+            Checked checked = workshop.works().look(player);
+            if (checked != null)
+                Windows.showReport(player, checked);
             return null;
         })));
         root.then(literal("apply").requires(CromlechPermission.APPLY.toRequirement()).executes(run((workshop, player,

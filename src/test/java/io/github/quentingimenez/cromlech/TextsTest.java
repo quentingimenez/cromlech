@@ -22,7 +22,7 @@ import org.junit.jupiter.api.Test;
 class TextsTest {
     private static final Path LANGUAGES = Path.of("src/main/resources/data/cromlech/lang");
     private static final Map<Pattern, String> USES = Map.of(
-            Pattern.compile("new\\s+Refusal\\(\\s*\"([a-z_.]+)\"\\s*[,)]"), "cromlech.refusal.",
+            Pattern.compile("new\\s+(?:Refusal|TooLarge)\\(\\s*\"([a-z_.]+)\"\\s*[,)]"), "cromlech.refusal.",
             Pattern.compile("(?<![A-Za-z])text\\(\\s*\"([a-z_.]+)\"\\s*[,)]"), "cromlech.",
             Pattern.compile("\"cromlech\\.([a-z_.]+[a-z_])\""), "cromlech.",
             Pattern.compile("edits\\(\\s*\"[a-z_]+\",\\s*\"([a-z_.]+)\""), "cromlech.");
