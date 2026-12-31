@@ -115,6 +115,8 @@ public final class Works {
     /** Done, but the disk does not have it yet. */
     private final Map<Integer, Done> unsaved = new HashMap<>();
     private final Map<Integer, Saving> saving = new HashMap<>();
+    /** Those which the disk did not have and which were not there: the game may be about to write them. */
+    final Map<Integer, Set<ChunkPos>> leaving = new HashMap<>();
     private long nextSave = 0;
     /** Cut by a crash, in the order they were done. */
     final List<Saved> cut = new ArrayList<>();
@@ -418,6 +420,7 @@ public final class Works {
             throw new Refusal("failed");
         }
         this.closeMenus(order.level());
+        leaving.remove(order.number());
         unsaved.put(order.number(), Done.of(saved, order.level()));
         this.follow(entry);
     }
@@ -589,6 +592,7 @@ public final class Works {
         try {
             Missing missing = saved.end().join();
             if (missing.isNothing()) {
+                leaving.remove(number);
                 history.close(number);
                 return;
             }
@@ -608,18 +612,21 @@ public final class Works {
         EntityStorageAccessor entities = entities(done.level());
         if (entities != null)
             missing.entities().forEach(chunk -> entities.getEmptyChunks().remove(chunk.pack()));
+        int number = done.entry().number();
         boolean isThere = true;
         for (ChunkPos chunk : missing.blocks()) {
             LevelChunk there = done.level().getChunkSource().getChunkNow(chunk.x(), chunk.z());
             if (there != null && Mark.of(there) >= done.entry().step())
                 there.markUnsaved();
-            else
+            // It is written a little after it goes away: every change would be refused meanwhile, for nothing
+            else if (there != null || !leaving.computeIfAbsent(number, any -> new HashSet<>()).add(chunk))
                 isThere = false;
         }
         if (isThere)
             return true;
         // It went away without being written, and came back as it was. Decorations may have been taken since
-        Saved saved = history.read(done.entry().number(), server.registryAccess());
+        leaving.remove(number);
+        Saved saved = history.read(number, server.registryAccess());
         cut.add(new Saved(saved.entry(), saved.changes(), List.of(), saved.space(), saved.extras()));
         return false;
     }
