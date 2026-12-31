@@ -81,6 +81,8 @@ public final class Wand {
         AttackEntityCallback.EVENT.register((player, level, hand, entity,
                 hit) -> isHeldBy(player) ? InteractionResult.FAIL : InteractionResult.PASS);
         AttackBlockCallback.EVENT.register((player, level, hand, pos, side) -> {
+            if (player instanceof ServerPlayer hitting && (isHeldBy(player) || Previews.hides(hitting, pos)))
+                Previews.refuseToBreak(hitting, pos);
             if (!isHeldBy(player))
                 return protect(player, pos);
             if (level.isClientSide())

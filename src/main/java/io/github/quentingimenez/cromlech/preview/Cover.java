@@ -31,6 +31,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Blocks one player sees and which are not there. The world never knows: every packet of the game goes through
@@ -70,6 +71,11 @@ public final class Cover {
 
     boolean hides(BlockPos pos) {
         return blocks.containsKey(pos);
+    }
+
+    @Nullable
+    Content get(BlockPos pos) {
+        return blocks.get(pos);
     }
 
     boolean isEmpty() {
