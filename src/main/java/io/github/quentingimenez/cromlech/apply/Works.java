@@ -429,7 +429,7 @@ public final class Works {
         for (Decoration decoration : taken) {
             Entity moved = order.level().getEntity(decoration.id());
             if (moved != null)
-                moved.discard();
+                Decoration.takeAway(moved);
         }
         order.changes().changes().forEach((cell, change) -> change.before().write(order.level(), Content.pos(cell)));
         order.extras().before().put(order.level(), order.changes().changes().keySet());
@@ -680,7 +680,7 @@ public final class Works {
             for (UUID id : saved.extras().gone()) {
                 Entity entity = level.getEntity(id);
                 if (entity != null && Mark.of(entity) < step)
-                    entity.discard();
+                    Decoration.takeAway(entity);
             }
         }
         Comparators.tell(level, saved.changes());

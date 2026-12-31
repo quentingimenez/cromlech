@@ -63,8 +63,9 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
 
     /** What a frame shows, what an armor stand wears and what a cart holds. */
     private static final List<String> ITEMS = List.of("Item", "equipment", "Items");
-    /** What a copy does not have either: what a chest or a falling one will hold, and the coal of a furnace. */
-    private static final List<String> MORE_TO_LOSE = List.of("LootTable", "LootTableSeed", "TileEntityData", "Fuel");
+    /** What a copy does not have either: what a chest or a falling one will hold, the coal of a furnace, a lead. */
+    private static final List<String> MORE_TO_LOSE = List.of("LootTable", "LootTableSeed", "TileEntityData", "Fuel",
+            "leash");
 
     /** Those of the chosen blocks: on one of them, or in the rooms. */
     public static List<Entity> find(ServerLevel level, Set<Cell> chosen) {
@@ -246,8 +247,14 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         Decoration now = this.now(level);
         Entity entity = before.isEmpty() ? null : level.getEntity(id);
         if (entity != null && now != null)
-            entity.discard();
+            takeAway(entity);
         return now;
+    }
+
+    /** As when it goes to another dimension: a cart which is discarded drops all it holds, and a boat its lead. */
+    public static void takeAway(Entity entity) {
+        entity.stopRiding();
+        entity.remove(Entity.RemovalReason.CHANGED_DIMENSION);
     }
 
     /** Puts it where it goes. */
@@ -285,7 +292,7 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
                 Mark.set(entity, Math.max(step, Mark.of(entity)));
                 return;
             }
-            entity.discard();
+            takeAway(entity);
         }
         this.put(level, step);
     }
