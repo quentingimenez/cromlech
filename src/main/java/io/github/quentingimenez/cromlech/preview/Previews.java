@@ -28,7 +28,11 @@ import net.minecraft.network.protocol.Packet;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
 /** What each player sees of the projects, which nobody else sees. */
@@ -133,6 +137,19 @@ public final class Previews {
     public static boolean hides(ServerPlayer player, BlockPos pos) {
         Cover cover = COVERS.get(player.getUUID());
         return cover != null && cover.hides(pos);
+    }
+
+    /** Whether there is such a block where the player looks, up to the first real one. */
+    public static boolean hidesInFrontOf(ServerPlayer player) {
+        Cover cover = COVERS.get(player.getUUID());
+        if (cover == null)
+            return false;
+        Vec3 eyes = player.getEyePosition();
+        Vec3 end = eyes.add(player.getLookAngle().scale(player.blockInteractionRange()));
+        BlockHitResult hit = player.level()
+                .clip(new ClipContext(eyes, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+        return BlockGetter.traverseBlocks(eyes, hit.getLocation(), cover,
+                (blocks, pos) -> blocks.hides(pos) ? true : null, blocks -> false);
     }
 
     public static boolean isCovered(ServerPlayer player) {
