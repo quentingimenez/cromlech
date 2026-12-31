@@ -31,8 +31,10 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.vehicle.minecart.MinecartFurnace;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
@@ -297,6 +299,9 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         if (step > 0)
             Mark.set(entity, step);
         level.addFreshEntity(entity);
+        // A frame does not tell them when it is read, and the one of a copy is empty
+        if (entity instanceof ItemFrame frame)
+            Comparators.tellAround(level, frame.getPos(), Blocks.AIR);
     }
 
     /**

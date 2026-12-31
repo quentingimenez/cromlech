@@ -21,15 +21,19 @@ public final class Comparators {
         changes.changes().forEach((cell, change) -> {
             if (!change.before().state().hasAnalogOutputSignal() && !change.after().state().hasAnalogOutputSignal())
                 return;
-            BlockPos pos = Content.pos(cell);
-            for (Direction side : Direction.Plane.HORIZONTAL) {
-                BlockPos next = pos.relative(side);
-                if (level.isLoaded(next) && level.getBlockState(next).isRedstoneConductor(level, next))
-                    next = next.relative(side);
-                if (level.isLoaded(next))
-                    tell(level, next, change.after().state().getBlock());
-            }
+            tellAround(level, Content.pos(cell), change.after().state().getBlock());
         });
+    }
+
+    /** Those which read this place, also through a block. */
+    static void tellAround(ServerLevel level, BlockPos pos, Block changed) {
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BlockPos next = pos.relative(side);
+            if (level.isLoaded(next) && level.getBlockState(next).isRedstoneConductor(level, next))
+                next = next.relative(side);
+            if (level.isLoaded(next))
+                tell(level, next, changed);
+        }
     }
 
     private static void tell(ServerLevel level, BlockPos pos, Block changed) {
