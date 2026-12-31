@@ -123,7 +123,7 @@ public final class Works {
         this.history = new History(server.getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history"));
         for (int number : history.open()) {
             try {
-                cut.add(history.read(number, server.registryAccess()));
+                cut.add(history.readToFinish(number, server.registryAccess()));
             } catch (IOException exception) {
                 Cromlech.LOGGER.error("Entry {} of the history was cut and cannot be finished", number, exception);
             }

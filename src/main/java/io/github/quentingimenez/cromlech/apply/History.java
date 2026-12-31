@@ -104,6 +104,11 @@ public final class History {
         return Saved.read(this.readTag(number), registries);
     }
 
+    /** One which a crash cut: it has to be finished, also with a newer game. */
+    Saved readToFinish(int number, HolderLookup.Provider registries) throws IOException {
+        return Saved.readToFinish(this.readTag(number), registries);
+    }
+
     private CompoundTag readTag(int number) throws IOException {
         Path open = this.file(number, true);
         try {
