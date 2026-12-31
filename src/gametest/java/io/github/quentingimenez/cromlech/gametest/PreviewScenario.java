@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.gametest;
 
 import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.apply.Entry;
+import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
@@ -12,6 +13,7 @@ import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.world.Content;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -75,7 +77,7 @@ final class PreviewScenario {
     private Map<String, String> world() {
         return owner.askServer(server -> {
             Map<String, String> all = new TreeMap<>();
-            for (BlockPos pos : BlockPos.betweenClosed(-3, -61, -8, 12, -50, 10)) {
+            for (BlockPos pos : BlockPos.betweenClosed(-3, -64, -8, 20, -50, 10)) {
                 BlockEntity holder = server.overworld().getBlockEntity(pos);
                 all.put(pos.toShortString(), server.overworld().getBlockState(pos)
                         + (holder == null ? "" : holder.saveWithFullMetadata(server.registryAccess()).toString()));
@@ -236,6 +238,48 @@ final class PreviewScenario {
         if (!failed.isEmpty())
             throw new AssertionError(String.join("\n", failed));
         Cromlech.LOGGER.info("Preview: every check passed after apply and undo");
+    }
+
+    /** Turned, in a mirror, over a ditch: its ground goes with it, and the land closes behind. */
+    void turnAndMend() {
+        for (String command : List.of("setblock 2 -55 3 chest[facing=south,type=left]",
+                "setblock 1 -55 3 chest[facing=south,type=right]", "setblock 5 -55 5 oak_stairs[facing=north]",
+                "setblock 5 -55 4 oak_stairs[facing=east,shape=inner_right]", "fill 11 -62 -2 20 -61 2 air"))
+            owner.command(command);
+        Map<String, String> before = this.world();
+        for (String command : List.of("reset", "height -61 -55", "move 13 0 0", "rotate 90", "mirror east_west",
+                "ground heal", "after"))
+            owner.type("cromlech " + command);
+        owner.command("tp " + owner.name() + " 9.5 -50 14.5 180 35");
+        owner.command("setblock 9 -51 14 barrier");
+        this.pictures("9_turned");
+        Motion motion = this.project().motion();
+        Cell pivot = new Cell(3, -61, 3);
+        for (int step = 0; step < 2; step++) {
+            String when = step == 0 ? "turned" : "turned for real";
+            for (int x = 1; x <= 2; x++)
+                check(when, owner, Content.pos(motion.apply(new Cell(x, -55, 3), pivot)), "chest");
+            check(when, owner, Content.pos(motion.apply(new Cell(2, -60, 5), pivot)), "chest");
+            check(when, owner, new BlockPos(3, -61, 3), "grass_block");
+            check(when, owner, new BlockPos(16, -61, 1), "grass_block");
+            check(when, owner, new BlockPos(16, -62, 1), "dirt");
+            if (step == 0) {
+                owner.type("cromlech report");
+                owner.waitTicks(10);
+                owner.press(0, "Apply");
+                owner.waitTicks(20);
+                owner.type("cromlech hide");
+                this.pictures("9_applied");
+            }
+        }
+        owner.type("cromlech undo");
+        owner.waitTicks(20);
+        owner.command("setblock 9 -51 14 air");
+        checkSame("the world undone after a turn", this.world(), before);
+        if (!failed.isEmpty())
+            throw new AssertionError(String.join("\n", failed));
+        this.goBack();
+        Cromlech.LOGGER.info("Preview: every check passed after a turn");
     }
 
     /** The last thing before the player leaves: it is shown. */

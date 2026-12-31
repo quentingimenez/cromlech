@@ -8,6 +8,7 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.world.ChangedLevel;
 import io.github.quentingimenez.cromlech.world.Content;
+import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -45,7 +46,7 @@ public record Report(int added, int removed, int replaced, int decorations, int 
         List<Cell> lost, List<Cell> loose, List<Cell> changedSince, List<Cell> bound) {
     private static final TagKey<Block> BOUND_TO_PLACE = TagKey.create(Registries.BLOCK, Cromlech.id("bound_to_place"));
 
-    static Report of(ServerLevel level, ChangeSet<Content> changes, int decorations, Set<Entity> moved,
+    static Report of(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations, Set<Entity> moved,
             List<Cell> changedSince) {
         WorldPalette palette = new WorldPalette(level);
         int beds = 0;
@@ -64,6 +65,9 @@ public record Report(int added, int removed, int replaced, int decorations, int 
                 filled.add(entry.getKey());
         }
         List<Cell> loose = loose(level, changes);
+        List<Cell> lost = new ArrayList<>(changes.lost(palette));
+        decorations.forEach(decoration -> decoration.lost(level).ifPresent(lost::add));
+        int going = (int) decorations.stream().filter(decoration -> decoration.arrives(level)).count();
         int creatures = 0;
         for (Entity entity : inside(level, filled)) {
             if (moved.contains(entity) || entity instanceof Player)
@@ -75,8 +79,8 @@ public record Report(int added, int removed, int replaced, int decorations, int 
                 creatures++;
         }
         return new Report(changes.count(ChangeSet.Kind.ADDED, palette), changes.count(ChangeSet.Kind.REMOVED, palette),
-                changes.count(ChangeSet.Kind.REPLACED, palette), decorations, beds, portals, creatures,
-                changes.lost(palette), List.copyOf(loose), changedSince, List.copyOf(bound));
+                changes.count(ChangeSet.Kind.REPLACED, palette), going, beds, portals, creatures, List.copyOf(lost),
+                List.copyOf(loose), changedSince, List.copyOf(bound));
     }
 
     private static List<Entity> inside(ServerLevel level, Set<Cell> filled) {

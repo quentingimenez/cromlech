@@ -3,22 +3,38 @@
 */
 package io.github.quentingimenez.cromlech.world;
 
+import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Palette;
+import io.github.quentingimenez.cromlech.core.Soil;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.TagKey;
 import net.minecraft.world.Clearable;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
+import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.StairsShape;
 
 /** The blocks of the game. */
-public record WorldPalette(ServerLevel level) implements Palette<Content> {
+public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<Content> {
+    private static final TagKey<Block> GROUND = TagKey.create(Registries.BLOCK, Cromlech.id("ground"));
+    private static final TagKey<Block> WORKED_GROUND = TagKey.create(Registries.BLOCK, Cromlech.id("worked_ground"));
+    /** Each one turns into another by itself, as soon as something covers it or not. */
+    private static final Set<Block> GROWING = Set.of(Blocks.DIRT, Blocks.GRASS_BLOCK, Blocks.MYCELIUM);
+    /** Swaps east and west, as a motion does. */
+    private static final Mirror MIRROR = Mirror.FRONT_BACK;
     private static final String BEES = "bees";
     private static final List<String> HIDDEN_ITEMS = List.of("LootTable", "LootTableSeed", "item");
     /** A lectern which shows a book it does not have takes no other one. */
@@ -47,12 +63,47 @@ public record WorldPalette(ServerLevel level) implements Palette<Content> {
     }
 
     public static Mirror mirror(Motion motion) {
-        return motion.isMirrored() ? Mirror.FRONT_BACK : Mirror.NONE;
+        return motion.isMirrored() ? MIRROR : Mirror.NONE;
     }
 
     @Override
     public Content turned(Content block, Motion motion) {
-        return new Content(block.state().mirror(mirror(motion)).rotate(rotation(motion)), block.data());
+        BlockState state = motion.isMirrored() ? mirrored(block.state()) : block.state();
+        return new Content(withSides(state.rotate(rotation(motion)), block.state(), motion), block.data());
+    }
+
+    /** The game does not turn the sides of a fire or of a chorus plant. */
+    private static BlockState withSides(BlockState turned, BlockState state, Motion motion) {
+        BlockState after = turned;
+        for (Direction side : Direction.Plane.HORIZONTAL) {
+            BooleanProperty property = PipeBlock.PROPERTY_BY_DIRECTION.get(side);
+            if (!state.hasProperty(property))
+                return turned;
+            after = after.setValue(
+                    PipeBlock.PROPERTY_BY_DIRECTION.get(rotation(motion).rotate(mirror(motion).mirror(side))),
+                    state.getValue(property));
+        }
+        return after;
+    }
+
+    /** The game forgets that left and right swap, for the corners of stairs and for the halves of large chests. */
+    private static BlockState mirrored(BlockState state) {
+        if (state.hasProperty(BlockStateProperties.CHEST_TYPE))
+            return state.mirror(MIRROR).setValue(BlockStateProperties.CHEST_TYPE,
+                    state.getValue(BlockStateProperties.CHEST_TYPE).getOpposite());
+        if (!state.hasProperty(BlockStateProperties.STAIRS_SHAPE)
+                || !state.hasProperty(BlockStateProperties.HORIZONTAL_FACING))
+            return state.mirror(MIRROR);
+        StairsShape swapped = switch (state.getValue(BlockStateProperties.STAIRS_SHAPE)) {
+            case STRAIGHT -> StairsShape.STRAIGHT;
+            case INNER_LEFT -> StairsShape.INNER_RIGHT;
+            case INNER_RIGHT -> StairsShape.INNER_LEFT;
+            case OUTER_LEFT -> StairsShape.OUTER_RIGHT;
+            case OUTER_RIGHT -> StairsShape.OUTER_LEFT;
+        };
+        return state.setValue(BlockStateProperties.STAIRS_SHAPE, swapped).setValue(
+                BlockStateProperties.HORIZONTAL_FACING,
+                MIRROR.mirror(state.getValue(BlockStateProperties.HORIZONTAL_FACING)));
     }
 
     @Override
@@ -88,7 +139,28 @@ public record WorldPalette(ServerLevel level) implements Palette<Content> {
 
     @Override
     public boolean isSameBlock(Content one, Content other) {
-        return one.state().is(other.state().getBlock());
+        return one.state().is(other.state().getBlock())
+                || GROWING.contains(one.state().getBlock()) && GROWING.contains(other.state().getBlock());
+    }
+
+    @Override
+    public boolean isNatural(Content block) {
+        return block.state().is(GROUND);
+    }
+
+    @Override
+    public boolean isWorked(Content block) {
+        return block.state().is(WORKED_GROUND);
+    }
+
+    @Override
+    public boolean isOpen(Content block) {
+        return block.state().canBeReplaced();
+    }
+
+    @Override
+    public Content bare(Content block) {
+        return new Content(block.state().trySetValue(BlockStateProperties.SNOWY, false), block.data());
     }
 
     @Override

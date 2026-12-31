@@ -29,7 +29,7 @@ class PlannerTest {
     private final Ground ground = new Ground();
 
     private ChangeSet<Piece> plan(Set<Cell> selected, Motion motion, boolean isCopy) {
-        return Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, ground::get);
+        return Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, ground::get, null);
     }
 
     private static Cell at(int x) {
@@ -228,7 +228,7 @@ class PlannerTest {
         Ground here = new Ground();
         world.forEach(here::set);
         Map<Cell, Piece> before = here.copy();
-        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, here::get);
+        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, here::get, null);
         here.apply(done);
         Map<Cell, Piece> after = here.copy();
         ChangeSet<Piece> undone = done.undone(Piece.PALETTE, here::get);
@@ -243,7 +243,7 @@ class PlannerTest {
             @ForAll("cells") Set<Cell> selected, @ForAll("motions") Motion motion) {
         Ground here = new Ground();
         world.forEach(here::set);
-        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, false, Piece.PALETTE, here::get);
+        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, false, Piece.PALETTE, here::get, null);
         for (Cell cell : selected)
             if (!Piece.PALETTE.isAir(here.get(cell))) {
                 Cell target = motion.apply(cell, Cell.ZERO);
@@ -265,7 +265,7 @@ class PlannerTest {
         Map<Cell, Piece> before = here.copy();
         Set<Cell> selected = new HashSet<>(before.keySet());
         for (int i = 0; i < 4; i++) {
-            here.apply(Planner.plan(selected, Cell.ZERO, Motion.NONE.turned(1), false, Piece.PALETTE, here::get));
+            here.apply(Planner.plan(selected, Cell.ZERO, Motion.NONE.turned(1), false, Piece.PALETTE, here::get, null));
             selected = new HashSet<>(here.copy().keySet());
         }
         assertEquals(before, here.copy());

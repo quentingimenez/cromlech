@@ -106,18 +106,24 @@ public final class Works {
         if (plan.changes().changes().isEmpty())
             throw new Refusal("nothing_to_change");
         ServerLevel level = plan.level();
-        List<Entity> entities = project.isCopy() ? List.of() : Decoration.find(level, plan.selection().cells());
-        List<Decoration> decorations = Decoration.moved(level, entities, plan.pivot(), project.motion());
+        List<Entity> entities = Decoration.find(level, plan.selection().cells());
+        List<Decoration> decorations = project.isCopy()
+                ? Decoration.copied(level, entities, plan.pivot(), project.motion())
+                : Decoration.moved(level, entities, plan.pivot(), project.motion());
+        Set<Entity> moved = project.isCopy() ? Set.of() : Set.copyOf(entities);
         return new Order(Order.Kind.APPLY, history.nextNumber(), project, plan.projectAfter(), level, plan.changes(),
-                decorations, space(plan, project),
-                Report.of(level, plan.changes(), decorations.size(), Set.copyOf(entities), List.of()));
+                decorations, space(plan, project), Report.of(level, plan.changes(), decorations, moved, List.of()));
     }
 
     private static Space space(Plan plan, Project project) {
         Set<Cell> from = plan.selection().cells();
         List<Cell> to = from.stream().map(cell -> project.motion().apply(cell, plan.pivot())).toList();
+        // Under the building, where the ground holds it up
+        Set<Cell> ground = new HashSet<>(plan.changes().changes().keySet());
+        ground.removeAll(from);
+        to.forEach(ground::remove);
         // What is copied stays as it is
-        return new Space(project.isCopy() ? List.of(to) : List.of(from, to));
+        return new Space(project.isCopy() ? List.of(to, ground) : List.of(from, to, ground));
     }
 
     /** The one with this number, or the last one of the player. */
@@ -156,7 +162,7 @@ public final class Works {
         }
         List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
-                level, back, decorations, saved.space(), Report.of(level, back, moved.size(), moved, changedSince));
+                level, back, decorations, saved.space(), Report.of(level, back, decorations, moved, changedSince));
     }
 
     private static int version() {
