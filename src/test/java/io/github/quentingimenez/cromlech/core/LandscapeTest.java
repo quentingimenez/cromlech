@@ -354,6 +354,50 @@ class LandscapeTest {
         this.assertFlat(0, "Over a cellar");
     }
 
+    /** No grass as far as one looks: what is under the pavement tells what to put, and its top how high. */
+    @Test
+    void theHoleInAPavedSquareIsFilled() {
+        for (int bottom : new int[]{0, -2}) {
+            ground.pieces.clear();
+            this.land((x, z) -> 0);
+            for (int x = -8; x <= 12; x++)
+                for (int z = -8; z <= 12; z++)
+                    ground.set(new Cell(x, 0, z), PLANKS);
+            go(this.house(bottom, 3), by(0, 100, 0), false);
+            assertColumn(2, 2, 1, Piece.AIR, DIRT, DIRT, DIRT, STONE);
+            assertColumn(0, 0, 1, Piece.AIR, DIRT, DIRT);
+        }
+    }
+
+    @Test
+    void theHoleInAFieldIsFilled() {
+        for (Piece crop : new Piece[]{Piece.AIR, SLAB}) {
+            ground.pieces.clear();
+            this.land((x, z) -> 0);
+            for (int x = -8; x <= 12; x++)
+                for (int z = -8; z <= 12; z++) {
+                    ground.set(new Cell(x, 0, z), PATH);
+                    ground.set(new Cell(x, 1, z), crop);
+                }
+            go(this.house(0, 3), by(0, 100, 0), false);
+            assertColumn(2, 2, 1, Piece.AIR, DIRT, DIRT);
+        }
+    }
+
+    /** The floor of a room next to it is no pavement: nobody knows how high the land is. */
+    @Test
+    void theFloorOfTheNextHouseIsNotAPavement() {
+        this.land((x, z) -> 0);
+        for (int x = -8; x <= 12; x++)
+            for (int z = -8; z <= 12; z++) {
+                ground.set(new Cell(x, 1, z), PLANKS);
+                ground.set(new Cell(x, 5, z), PLANKS);
+            }
+        Set<Cell> house = this.house(1, 3);
+        go(house, by(0, 100, 0), false);
+        house.forEach(cell -> assertEquals(Piece.AIR, ground.get(cell), "At " + cell));
+    }
+
     /** Large enough for the middle to be far from all that is known. */
     @Test
     void aLargeHoleIsFilledToo() {
