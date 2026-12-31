@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
@@ -211,6 +212,15 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         Entity entity = level.getEntity(id);
         CompoundTag now = entity == null ? null : save(entity);
         return now == null ? null : new Decoration(id, now, before, after);
+    }
+
+    /** Each time it is written down somewhere, for a newer game. */
+    public Decoration updated(UnaryOperator<CompoundTag> update) {
+        return new Decoration(id, update.apply(data), updated(update, before), updated(update, after));
+    }
+
+    private CompoundTag updated(UnaryOperator<CompoundTag> update, CompoundTag place) {
+        return place.isEmpty() ? place : place(update.apply(data.copy().merge(place)));
     }
 
     /** Takes it out of the world and gives it as it is now, or nothing when it is gone. A copy only starts to be. */

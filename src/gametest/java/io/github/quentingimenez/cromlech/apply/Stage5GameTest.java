@@ -745,4 +745,36 @@ public class Stage5GameTest {
         });
     }
 
+    /** The names were written another way in 1.21.4. */
+    @GameTest(maxTicks = 4000)
+    public void aNewerGameFinishesWhatAnOlderOneBegan(GameTestHelper helper) {
+        BlockPos from = apart();
+        whenLoaded(helper, from, () -> {
+            ServerLevel level = helper.getLevel();
+            chest(helper, from, 7);
+            Viewer viewer = move(helper, from, from.above(), FAR);
+            Order order = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order();
+            Path file = file(helper, order.number(), true);
+            CompoundTag tag = read(file);
+            tag.getCompoundOrEmpty("entry").putInt("data_version", 4189);
+            tag.getListOrEmpty("contents").compoundStream()
+                    .forEach(content -> content.putString("CustomName", "{\"text\":\"Old\"}"));
+            write(file, tag);
+            forget(order, helper.absolutePos(from.offset(FAR)));
+            start(viewer, order.number());
+            BlockPos to = helper.absolutePos(from.offset(FAR));
+            Component name = ((BaseContainerBlockEntity) level.getBlockEntity(to)).getCustomName();
+            helper.assertTrue(name != null && name.getString().equals("Old") && diamonds(level, to) == 7,
+                    "Named " + name);
+            // The other way round nothing is known: it waits for the newer game
+            tag.getCompoundOrEmpty("entry").putInt("data_version", 1_000_000);
+            write(file, tag);
+            Works again = new Works(viewer.workshop(), level.getServer());
+            helper.assertTrue(again.cut.stream().noneMatch(saved -> saved.entry().number() == order.number()),
+                    "An older game finishes it");
+            helper.assertTrue(Files.exists(file), "The file is gone");
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
 }
