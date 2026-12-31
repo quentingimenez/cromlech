@@ -71,9 +71,12 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
 
     /** Whether nothing gets lost on the way back: the game drops what it does not understand. */
     public boolean canBeRead(ServerLevel level, BlockPos pos) {
-        BlockEntity holder = this.createHolder(level, pos);
+        if (data == null)
+            return true;
+        // Without its world: a sign would look there for the names it shows, maybe from another thread
+        BlockEntity holder = BlockEntity.loadStatic(pos, state, data, level.registryAccess());
         if (holder == null)
-            return data == null;
+            return false;
         ProblemReporter.Collector problems = new ProblemReporter.Collector();
         holder.loadWithComponents(TagValueInput.create(problems, level.registryAccess(), data));
         return !problems.hasAnyProblems();
