@@ -167,6 +167,28 @@ public class Stage5GameTest {
 
     // --- What a copy must not have twice
 
+    @GameTest
+    public void aCopiedFurnaceGivesNoExperience(GameTestHelper helper) {
+        helper.setBlock(ONE, Blocks.FURNACE);
+        ServerLevel level = helper.getLevel();
+        BlockPos at = helper.absolutePos(ONE);
+        Content furnace = Content.read(level, at);
+        CompoundTag used = new CompoundTag();
+        used.putInt("minecraft:iron_ingot_from_smelting_raw_iron", 64);
+        furnace.data().put("RecipesUsed", used);
+        furnace.write(level, at);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(ONE, ONE.above());
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), true));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        String first = String.valueOf(Content.read(level, at).data());
+        String copy = String.valueOf(Content.read(level, at.east(BY)).data());
+        helper.assertTrue(first.contains("raw_iron"), "The first one lost it: " + first);
+        helper.assertFalse(copy.contains("raw_iron"), "Twice the experience: " + copy);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     // --- Contents which are broken, or made to harm
 
     /** More than the game accepts: such a stack is dropped without a word when it is saved. */
