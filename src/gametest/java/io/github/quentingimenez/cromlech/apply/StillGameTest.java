@@ -5,14 +5,24 @@ package io.github.quentingimenez.cromlech.apply;
 
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.quentingimenez.cromlech.apply.LargeGameTest.Site;
+import io.github.quentingimenez.cromlech.core.Cell;
+import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
+import io.github.quentingimenez.cromlech.core.Changes;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.Frozen;
+import java.util.AbstractSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
@@ -294,6 +304,27 @@ public class StillGameTest {
         }).thenEnd();
     }
 
+    /** Whatever happens to the change, the game has to save the world after it. */
+    @GameTest(maxTicks = 8000)
+    public void aFailureDoesNotKeepTheServerFromStopping(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<Works> works = new AtomicReference<>();
+        site.then(() -> works.set(LargeGameTest.cutWorks(site)))
+                .thenWait("some blocks", () -> LargeGameTest.isWritingAfterTick(works.get())).then(() -> {
+                    Job job = works.get().jobs.getFirst();
+                    int number = job.numbered.order().number();
+                    job.writing = new Writing(alwaysFailing(job.numbered.order()), 1, job.numbered.chunks());
+                    try {
+                        works.get().close();
+                    } catch (IllegalStateException escaped) {
+                        throw helper.assertionException("The world would not be saved");
+                    }
+                    helper.assertTrue(works.get().history().open().contains(number), "Nothing would finish it");
+                    job.frozen.melt();
+                    works.get().history().drop(number, null);
+                }).thenEnd();
+    }
+
     /** A sign which shows the name of somebody looks for them in the world: only the server may do it. */
     @GameTest(maxTicks = 8000)
     public void nobodyIsLookedForBesideTheServer(GameTestHelper helper) {
@@ -358,5 +389,35 @@ public class StillGameTest {
             Viewer.leave(guest.get());
         });
         thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
+    }
+
+    /** Neither written nor put back. */
+    private static Order alwaysFailing(Order order) {
+        Changes<Content> changes = new Changes<>(order.changes().changes()) {
+            @Override
+            public Set<Map.Entry<Cell, Change<Content>>> entrySet() {
+                return new AbstractSet<>() {
+                    @Override
+                    public int size() {
+                        return 1;
+                    }
+
+                    @Override
+                    public Iterator<Map.Entry<Cell, Change<Content>>> iterator() {
+                        return Stream.<Map.Entry<Cell, Change<Content>>>generate(() -> {
+                            throw new IllegalStateException("On purpose");
+                        }).iterator();
+                    }
+                };
+            }
+
+            @Override
+            public void forEach(BiConsumer<? super Cell, ? super Change<Content>> action) {
+                throw new IllegalStateException("On purpose");
+            }
+        };
+        return new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
+                new ChangeSet<>(changes), order.decorations(), order.space(), order.extras(), order.report(),
+                order.touched());
     }
 }

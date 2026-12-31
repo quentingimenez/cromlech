@@ -653,7 +653,13 @@ public final class Works {
 
     /** The server stops: what the disk has is closed, and the rest is finished at the next start. */
     public void close() {
-        jobs.forEach(Job::finish);
+        for (Job job : jobs)
+            try {
+                job.finish();
+            } catch (RuntimeException failure) {
+                // The game saves the world after this
+                Cromlech.LOGGER.error("A large change cannot be finished now: the next start does it", failure);
+            }
         jobs.clear();
         saving.forEach((number, one) -> unsaved.putIfAbsent(number, one.done()));
         saving.clear();
