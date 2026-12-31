@@ -17,6 +17,7 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.constraints.IntRange;
 import org.junit.jupiter.api.Test;
 
 class OutlineTest {
@@ -34,6 +35,19 @@ class OutlineTest {
                         line(0, 5, 0, 0, 9, 0), line(3, 5, 0, 3, 9, 0), line(0, 5, 2, 0, 9, 2), line(3, 5, 2, 3, 9, 2)),
                 new HashSet<>(Outline.of(columns, 5, 8)));
         assertEquals(12, Outline.of(columns, 5, 8).size());
+    }
+
+    @Property
+    void aBoxIsTheOutlineOfItsColumns(@ForAll @IntRange(min = -9, max = 9) int west,
+            @ForAll @IntRange(min = -9, max = 9) int north, @ForAll @IntRange(min = 1, max = 5) int width,
+            @ForAll @IntRange(min = 1, max = 5) int length, @ForAll @IntRange(min = 1, max = 5) int height) {
+        Set<Column> columns = new HashSet<>();
+        for (int x = 0; x < width; x++)
+            for (int z = 0; z < length; z++)
+                columns.add(new Column(west + x, north + z));
+        List<Segment> box = Outline.box(new Cell(west, 5, north), new Cell(west + width, 5 + height, north + length));
+        assertEquals(new HashSet<>(Outline.of(columns, 5, 4 + height)), new HashSet<>(box));
+        assertEquals(12, box.size());
     }
 
     @Test

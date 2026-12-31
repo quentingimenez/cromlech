@@ -4,7 +4,6 @@
 package io.github.quentingimenez.cromlech.preview;
 
 import io.github.quentingimenez.cromlech.core.Cell;
-import io.github.quentingimenez.cromlech.core.Column;
 import io.github.quentingimenez.cromlech.core.Halo;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
@@ -99,11 +98,7 @@ public final class Previews {
                 high[axis] = Math.max(high[axis], place[axis]);
             }
         });
-        Set<Column> columns = new HashSet<>();
-        for (int x = low[0]; x < high[0]; x++)
-            for (int z = low[2]; z < high[2]; z++)
-                columns.add(new Column(x, z));
-        return Outline.of(columns, low[1], high[1] - 1);
+        return Outline.box(new Cell(low[0], low[1], low[2]), new Cell(high[0], high[1], high[2]));
     }
 
     /** Gives the world back. */
