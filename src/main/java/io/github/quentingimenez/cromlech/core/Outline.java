@@ -31,6 +31,22 @@ public final class Outline {
         return lines;
     }
 
+    /** The twelve edges of a box between two corners. */
+    public static List<Segment> box(Cell low, Cell high) {
+        int[] xs = {low.x(), high.x()};
+        int[] ys = {low.y(), high.y()};
+        int[] zs = {low.z(), high.z()};
+        List<Segment> lines = new ArrayList<>();
+        for (int one = 0; one <= 1; one++) {
+            for (int other = 0; other <= 1; other++) {
+                lines.add(new Segment(new Cell(xs[0], ys[one], zs[other]), new Cell(xs[1], ys[one], zs[other])));
+                lines.add(new Segment(new Cell(xs[one], ys[0], zs[other]), new Cell(xs[one], ys[1], zs[other])));
+                lines.add(new Segment(new Cell(xs[one], ys[other], zs[0]), new Cell(xs[one], ys[other], zs[1])));
+            }
+        }
+        return lines;
+    }
+
     /** Whether the border turns at the north west corner of a column. */
     private static boolean isTurn(Set<Column> columns, Column corner) {
         boolean northWest = columns.contains(corner.plus(-1, -1));
