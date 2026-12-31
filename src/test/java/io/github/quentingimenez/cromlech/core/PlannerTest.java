@@ -328,8 +328,13 @@ class PlannerTest {
         for (Cell cell : done.changes().keySet())
             assertTrue(selected.contains(cell)
                     || selected.stream().anyMatch(from -> motion.apply(from, Cell.ZERO).equals(cell)));
-        done.changes().forEach((cell, change) -> assertFalse(
-                change.before().equals(change.after()) && !Piece.PALETTE.holdsItems(change.after())));
+        // Nothing for nothing, but for a chest which comes from elsewhere on one like it
+        done.changes().forEach((cell, change) -> {
+            if (change.before().equals(change.after()))
+                assertTrue(
+                        change.from() != null && !change.from().equals(cell) && Piece.PALETTE.canHold(change.after()),
+                        () -> change + " at " + cell);
+        });
     }
 
     @Property

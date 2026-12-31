@@ -133,21 +133,24 @@ public class Stage4GameTest {
                 text -> text.asMutable().setLine(0, Component.literal("Hello")).asImmutable(), SignTextSlot.FRONT);
         Viewer viewer = moved(helper);
         viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 3))));
-        this.checkTextAfterHit(viewer, new ItemStack(Items.DIRT), LOW.east(EAST));
-        this.checkTextAfterHit(viewer, Wand.create(), LOW.east(EAST));
+        ServerboundPlayerActionPacket.Action hit = ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK;
+        this.checkTextAfter(hit, viewer, new ItemStack(Items.DIRT), LOW.east(EAST));
+        this.checkTextAfter(hit, viewer, Wand.create(), LOW.east(EAST));
         look(viewer, PreviewMode.BEFORE);
-        this.checkTextAfterHit(viewer, Wand.create(), LOW);
+        this.checkTextAfter(hit, viewer, Wand.create(), LOW);
+        // In survival mode, the button is held until the block breaks
+        this.checkTextAfter(ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, viewer, Wand.create(), LOW);
         helper.assertBlockPresent(Blocks.OAK_SIGN, LOW);
         Viewer.leave(viewer);
         helper.succeed();
     }
 
-    private void checkTextAfterHit(Viewer viewer, ItemStack held, BlockPos relative) {
+    private void checkTextAfter(ServerboundPlayerActionPacket.Action action, Viewer viewer, ItemStack held,
+            BlockPos relative) {
         BlockPos pos = viewer.helper.absolutePos(relative);
         viewer.player.setItemInHand(InteractionHand.MAIN_HAND, held);
         viewer.forgetPackets();
-        viewer.player.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
-                ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, Direction.UP, 1));
+        viewer.player.connection.handlePlayerAction(new ServerboundPlayerActionPacket(action, pos, Direction.UP, 1));
         viewer.player.connection.tick();
         boolean isBack = false;
         boolean isTold = false;
@@ -158,7 +161,7 @@ public class Stage4GameTest {
                     && data.getTag().toString().contains("Hello");
         }
         viewer.helper.assertTrue(isBack, "The click was not answered");
-        viewer.helper.assertTrue(isTold, "Blank sign at " + relative + " after a click with " + held);
+        viewer.helper.assertTrue(isTold, "Blank sign at " + relative + " after " + action + " with " + held);
     }
 
     @GameTest
