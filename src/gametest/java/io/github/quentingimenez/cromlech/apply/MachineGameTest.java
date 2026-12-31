@@ -204,6 +204,15 @@ public class MachineGameTest {
         level.addFreshEntity(new ItemEntity(level, from.x, from.y, from.z, new ItemStack(Items.DIAMOND, 7), 0, 0, 0));
     });
 
+    /** All alike: once pushed by one block, each one covers another one. */
+    private static final Machine REPEATERS = new Machine((level, corner) -> {
+        floor(level, corner, Blocks.STONE);
+        for (int x = 1; x <= LAST.getX(); x++)
+            put(level, corner.offset(x, 1, 1),
+                    Blocks.REPEATER.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING, Direction.WEST)
+                            .setValue(BlockStateProperties.DELAY, 2));
+    }, (level, corner) -> level.setBlockAndUpdate(corner.offset(0, 1, 1), Blocks.REDSTONE_BLOCK.defaultBlockState()));
+
     /** Prepares a test in a place of its own, once all of it is there, then tells it each tick from zero. */
     private static void inRegion(GameTestHelper helper, int machines, Function<BlockPos, IntConsumer> test) {
         ServerLevel level = helper.getLevel();
@@ -407,6 +416,11 @@ public class MachineGameTest {
     @GameTest(maxTicks = 1000)
     public void clocksKeepTheirTime(GameTestHelper helper) {
         movesAt(helper, CLOCK, turned(), 12, -1);
+    }
+
+    @GameTest(environment = Stage6GameTest.APART, maxTicks = 1000)
+    public void repeatersGoOnOneBlockFurther(GameTestHelper helper) {
+        movesAt(helper, REPEATERS, List.of(Edit.move(new BlockPos(1, 0, 0), false)), 20, -1);
     }
 
     @GameTest(maxTicks = 1000)

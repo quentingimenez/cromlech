@@ -56,7 +56,8 @@ public final class Planner {
             // The air of a cave is another one, but nobody sees it
             if (palette.isAir(change.before()) && palette.isAir(change.after()))
                 return true;
-            // A chest which covers one like it has moved all the same: what is put in it has to come back from there
+            // A chest which covers one like it has moved all the same: what is put in it has to come back from there.
+            // So has a repeater: what it is about to do goes along
             boolean isAnotherChest = change.from() != null && !change.from().equals(entry.getKey())
                     && palette.canHold(change.after());
             return change.before().equals(change.after()) && !isAnotherChest;
