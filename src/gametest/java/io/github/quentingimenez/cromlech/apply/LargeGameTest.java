@@ -57,12 +57,12 @@ import org.jspecify.annotations.Nullable;
 /** What is too large for one tick: worked out beside the server, and written little by little. */
 public class LargeGameTest {
     /** A little more than what is done at once. */
-    private static final int SIDE = 18;
-    private static final BlockPos BY = new BlockPos(0, 0, 40);
-    private static final BlockPos CHEST = new BlockPos(3, 1, 3);
+    static final int SIDE = 18;
+    static final BlockPos BY = new BlockPos(0, 0, 40);
+    static final BlockPos CHEST = new BlockPos(3, 1, 3);
     private static final BlockPos HOPPER = CHEST.above();
     private static final BlockPos FEEDER = HOPPER.above();
-    private static final BlockPos WALL = new BlockPos(8, 1, 8);
+    static final BlockPos WALL = new BlockPos(8, 1, 8);
     /** Where there is nothing but what the tests put. */
     private static final int ROOM = 12;
     private static final int ROOM_HEIGHT = 6;
@@ -73,17 +73,18 @@ public class LargeGameTest {
     private static int numbers = 2000;
 
     /** A building of its own, far from the other tests. */
-    private static final class Site {
-        private final GameTestHelper helper;
-        private final Viewer viewer;
-        private final ServerLevel level;
-        private final BlockPos from;
-        private final GameTestSequence sequence;
-        private Map<BlockPos, Content> before = Map.of();
+    static final class Site {
+        final GameTestHelper helper;
+        final Viewer viewer;
+        final ServerLevel level;
+        final BlockPos from;
+        final GameTestSequence sequence;
+        Map<BlockPos, Content> before = Map.of();
         /** The game goes on with a test which failed: only the first failure tells something. */
-        private @Nullable RuntimeException failure = null;
+        @Nullable
+        RuntimeException failure = null;
 
-        private Site(GameTestHelper helper) {
+        Site(GameTestHelper helper) {
             this.helper = helper;
             this.level = helper.getLevel();
             this.from = new BlockPos(4000 + 160 * (places % 8), 100, 4000 + 160 * (places++ / 8));
@@ -100,15 +101,15 @@ public class LargeGameTest {
                     .thenExecute(this::build);
         }
 
-        private BlockPos at(BlockPos pos) {
+        BlockPos at(BlockPos pos) {
             return from.offset(pos);
         }
 
-        private void set(BlockPos pos, BlockState state) {
+        void set(BlockPos pos, BlockState state) {
             level.setBlock(this.at(pos), state, Block.UPDATE_ALL);
         }
 
-        private void build() {
+        void build() {
             for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, SIDE - 1, SIDE - 1, SIDE - 1))
                 if (pos.getX() < 2 || pos.getX() > ROOM || pos.getZ() < 2 || pos.getZ() > ROOM || pos.getY() < 1
                         || pos.getY() > ROOM_HEIGHT)
@@ -123,7 +124,7 @@ public class LargeGameTest {
         }
 
         /** Diamonds which go down one by one. */
-        private void startMachine() {
+        void startMachine() {
             this.set(CHEST, Blocks.CHEST.defaultBlockState());
             this.set(HOPPER, Blocks.HOPPER.defaultBlockState().setValue(HopperBlock.FACING, Direction.DOWN));
             this.set(FEEDER, Blocks.CHEST.defaultBlockState());
@@ -132,7 +133,7 @@ public class LargeGameTest {
                 feeder.setItem(slot, new ItemStack(Items.DIAMOND, 64));
         }
 
-        private int diamonds(BlockPos by) {
+        int diamonds(BlockPos by) {
             int count = 0;
             for (BlockPos pos : List.of(CHEST, HOPPER, FEEDER))
                 if (level.getBlockEntity(this.at(pos).offset(by)) instanceof Container container)
@@ -140,17 +141,17 @@ public class LargeGameTest {
             return count;
         }
 
-        private int inChest(BlockPos by) {
+        int inChest(BlockPos by) {
             return level.getBlockEntity(this.at(CHEST).offset(by)) instanceof Container container
                     ? container.countItem(Items.DIAMOND)
                     : -1;
         }
 
-        private Works works() {
+        Works works() {
             return viewer.workshop().works();
         }
 
-        private void isMoved(boolean isMoved) {
+        void isMoved(boolean isMoved) {
             helper.assertTrue(level.getBlockState(from).isAir() == isMoved,
                     "Moved: " + !isMoved + ", told " + viewer.told());
             helper.assertTrue(level.getBlockState(from.offset(BY)).is(Blocks.STONE) == isMoved, "There: " + !isMoved);
@@ -161,24 +162,24 @@ public class LargeGameTest {
         }
 
         /** Whether the whole floor is there. */
-        private boolean isWhole(BlockPos by) {
+        boolean isWhole(BlockPos by) {
             for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, SIDE - 1, 0, SIDE - 1))
                 if (!level.getBlockState(this.at(pos).offset(by)).is(Blocks.STONE))
                     return false;
             return true;
         }
 
-        private void clear() {
+        void clear() {
             for (BlockPos pos : BlockPos.betweenClosed(this.at(BlockPos.ZERO), this.at(new BlockPos(SIDE, SIDE, 80))))
                 level.setBlock(pos, Blocks.AIR.defaultBlockState(),
                         Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
         }
 
-        private void remember() {
+        void remember() {
             before = this.read();
         }
 
-        private Map<BlockPos, Content> read() {
+        Map<BlockPos, Content> read() {
             Map<BlockPos, Content> all = new HashMap<>();
             for (BlockPos pos : BlockPos.betweenClosed(from.offset(-2, -2, -2),
                     from.offset(SIDE + 2, SIDE + 2, SIDE + 42)))
@@ -187,7 +188,7 @@ public class LargeGameTest {
             return all;
         }
 
-        private void isAsBefore() {
+        void isAsBefore() {
             Map<BlockPos, Content> now = this.read();
             for (BlockPos pos : before.keySet())
                 helper.assertTrue(before.get(pos).equals(now.get(pos)),
@@ -195,21 +196,21 @@ public class LargeGameTest {
             helper.assertTrue(now.size() == before.size(), now.size() + " blocks and not " + before.size());
         }
 
-        private boolean isWriting() {
+        boolean isWriting() {
             return this.works().jobs.stream().anyMatch(job -> job.isOf(viewer.player.getUUID()) && job.isWriting());
         }
 
         /** A few blocks at each tick. */
-        private void slowDown() {
+        void slowDown() {
             this.works().jobs.stream().filter(job -> job.isOf(viewer.player.getUUID()))
                     .forEach(job -> job.nanosToWrite = 0);
         }
 
-        private List<ItemEntity> items() {
+        List<ItemEntity> items() {
             return level.getEntitiesOfClass(ItemEntity.class, new AABB(from).inflate(60));
         }
 
-        private Site then(Runnable run) {
+        Site then(Runnable run) {
             sequence.thenExecute(() -> {
                 if (failure != null)
                     return;
@@ -223,19 +224,19 @@ public class LargeGameTest {
             return this;
         }
 
-        private Site thenWait(String what, BooleanSupplier isDone) {
+        Site thenWait(String what, BooleanSupplier isDone) {
             sequence.thenWaitUntil(
                     () -> helper.assertTrue(failure != null || isDone.getAsBoolean(), "Still waiting: " + what));
             return this;
         }
 
-        private Site thenRequest(Order.Kind kind) {
+        Site thenRequest(Order.Kind kind) {
             this.then(() -> helper.assertTrue(viewer.can(() -> this.works().request(viewer.player, kind, null))
                     .outcome() == Works.Outcome.STARTED, "Done at once"));
             return this.thenWait("work", () -> !this.works().isBusy(viewer.player));
         }
 
-        private void thenEnd() {
+        void thenEnd() {
             Viewer leaving = viewer;
             sequence.thenExecute(() -> Viewer.leave(leaving)).thenExecute(() -> {
                 if (failure != null)
@@ -243,18 +244,18 @@ public class LargeGameTest {
             }).thenSucceed();
         }
 
-        private void look(PreviewMode mode) {
+        void look(PreviewMode mode) {
             viewer.can(() -> {
                 viewer.workshop().look(viewer.player, mode);
                 return null;
             });
         }
 
-        private BlockState sees(BlockPos pos) {
+        BlockState sees(BlockPos pos) {
             return viewer.sees(this.at(pos).subtract(helper.absolutePos(BlockPos.ZERO)));
         }
 
-        private boolean isShown() {
+        boolean isShown() {
             return !viewer.workshop().isStudying(viewer.player) && !Previews.isLate(viewer.player);
         }
     }
@@ -854,13 +855,13 @@ public class LargeGameTest {
         }).thenEnd();
     }
 
-    private static int last(Site site, Works works) {
+    static int last(Site site, Works works) {
         return works.history().all().stream().filter(entry -> entry.owner().equals(site.viewer.player.getUUID()))
                 .mapToInt(Entry::number).max().orElseThrow();
     }
 
     /** Its own, which only the test makes go on, a few blocks at each tick. */
-    private static Works cutWorks(Site site) {
+    static Works cutWorks(Site site) {
         Works works = new Works(site.viewer.workshop(), site.level.getServer());
         works.cut.clear();
         // Not the numbers of the one of the server, which works at the same time
@@ -874,7 +875,7 @@ public class LargeGameTest {
     }
 
     /** One more tick. Whether the next one writes the first blocks. */
-    private static boolean isWritingAfterTick(Works works) {
+    static boolean isWritingAfterTick(Works works) {
         works.tick();
         return !works.jobs.isEmpty() && works.jobs.getFirst().isWriting();
     }
