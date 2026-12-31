@@ -22,7 +22,7 @@ tasks.register("audit") {
 			resolved
 		}
 		def classpaths = sourceSets.collectMany { [it.compileClasspathConfigurationName, it.runtimeClasspathConfigurationName] }
-				.collect { configurations[it] } + [buildTools]
+				.collect { configurations[it] } + [configurations.pitest, buildTools]
 		// The game chooses its own libraries: only a new version of Minecraft can fix them.
 		def checked = (classpaths.collectMany(modules).toSet() - modules(configurations.minecraftLibraries)).sort { it.name }
 
