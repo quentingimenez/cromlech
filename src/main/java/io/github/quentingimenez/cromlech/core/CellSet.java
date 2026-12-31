@@ -108,12 +108,6 @@ public final class CellSet extends AbstractSet<Cell> {
         return true;
     }
 
-    public void visit(Visitor visitor) {
-        for (Box box : boxes.values())
-            for (int number = box.next(0); number < Boxes.SIZE; number = box.next(number + 1))
-                visitor.visit(Boxes.x(box.key, number), Boxes.y(box.key, number), Boxes.z(box.key, number));
-    }
-
     // --- As any other set
 
     @Override

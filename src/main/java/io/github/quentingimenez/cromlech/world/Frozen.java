@@ -1,0 +1,110 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.world;
+
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+
+/**
+ * Where a large change is read and written little by little: nothing may move there meanwhile, or an item would be lost
+ * or there twice. Only for the thread of the server.
+ */
+public final class Frozen {
+    /**
+     * Nothing runs in the next chunks either: what pushes, flows or explodes from further away stops there. Their
+     * blocks
+     * may still change, or a piston from outside would lose what it pushes.
+     */
+    private static final int AROUND = 1;
+    private static final int RADIUS_WITH_ENTITIES = 2;
+    /** Well before the game forgets that they are wanted. */
+    private static final int TICKS_BETWEEN_TICKETS = 100;
+    private static final List<Frozen> ZONES = new ArrayList<>();
+    private static boolean isOurs = false;
+
+    private final ServerLevel level;
+    /** Those which are read or written. */
+    private final Set<ChunkPos> wanted = new HashSet<>();
+    private final LongOpenHashSet closed = new LongOpenHashSet();
+    /** And those next to them. */
+    private final LongOpenHashSet still = new LongOpenHashSet();
+
+    public Frozen(ServerLevel level) {
+        this.level = level;
+        ZONES.add(this);
+    }
+
+    /** From now on, nothing moves there. */
+    public void add(ChunkPos chunk) {
+        if (!wanted.add(chunk))
+            return;
+        closed.add(chunk.pack());
+        this.keep(chunk);
+        for (int x = -AROUND; x <= AROUND; x++)
+            for (int z = -AROUND; z <= AROUND; z++)
+                still.add(ChunkPos.pack(chunk.x() + x, chunk.z() + z));
+        // Whoever has a chest open would still take from it
+        for (ServerPlayer player : List.copyOf(level.players()))
+            if (player.containerMenu != player.inventoryMenu && still.contains(player.chunkPosition().pack()))
+                player.closeContainer();
+    }
+
+    private void keep(ChunkPos chunk) {
+        level.getChunkSource().addTicketWithRadius(TicketType.PORTAL, chunk, RADIUS_WITH_ENTITIES);
+    }
+
+    public void tick(int now) {
+        if (now % TICKS_BETWEEN_TICKETS == 0)
+            wanted.forEach(this::keep);
+    }
+
+    /** Everything goes on where it was. */
+    public void melt() {
+        ZONES.remove(this);
+    }
+
+    public static boolean holds(Level level, long chunk) {
+        // Asked many times at each tick: most of the time there is none
+        if (ZONES.isEmpty())
+            return false;
+        for (Frozen zone : ZONES)
+            if (zone.level == level && zone.still.contains(chunk))
+                return true;
+        return false;
+    }
+
+    public static boolean holds(Level level, BlockPos pos) {
+        return !ZONES.isEmpty() && holds(level, ChunkPos.pack(pos));
+    }
+
+    /** Whether nobody may change anything there. */
+    public static boolean refuses(Level level, BlockPos pos) {
+        if (ZONES.isEmpty() || isOurs)
+            return false;
+        for (Frozen zone : ZONES)
+            if (zone.level == level && zone.closed.contains(ChunkPos.pack(pos)))
+                return true;
+        return false;
+    }
+
+    /** Only what is done here may change the blocks. */
+    public static void write(Runnable work) {
+        boolean wasOurs = isOurs;
+        isOurs = true;
+        try {
+            work.run();
+        } finally {
+            isOurs = wasOurs;
+        }
+    }
+}

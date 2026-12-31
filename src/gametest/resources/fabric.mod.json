@@ -11,6 +11,8 @@
     ],
     "fabric-gametest": [
       "io.github.quentingimenez.cromlech.apply.ApplyGameTest",
+      "io.github.quentingimenez.cromlech.apply.BudgetGameTest",
+      "io.github.quentingimenez.cromlech.apply.LargeGameTest",
       "io.github.quentingimenez.cromlech.apply.MachineGameTest",
       "io.github.quentingimenez.cromlech.apply.Stage5GameTest",
       "io.github.quentingimenez.cromlech.apply.Stage6GameTest",
@@ -21,7 +23,8 @@
       "io.github.quentingimenez.cromlech.gametest.Stage3GameTest",
       "io.github.quentingimenez.cromlech.gametest.Stage4GameTest",
       "io.github.quentingimenez.cromlech.gametest.WandGameTest",
-      "io.github.quentingimenez.cromlech.gametest.WorldGameTest"
+      "io.github.quentingimenez.cromlech.gametest.WorldGameTest",
+      "io.github.quentingimenez.cromlech.preview.LatePreviewGameTest"
     ],
     "fabric-client-gametest": [
       "io.github.quentingimenez.cromlech.gametest.JavaClientTest"

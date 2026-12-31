@@ -8,6 +8,7 @@ import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
+import io.github.quentingimenez.cromlech.world.Scene;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -39,13 +40,13 @@ final class Contents {
     private Contents() {
     }
 
-    static void check(Order order) throws Refusal {
+    static void check(Scene scene, Order order) throws Refusal {
         ServerLevel level = order.level();
         Map<ChunkPos, Arriving> arriving = new HashMap<>();
         for (Map.Entry<Cell, ChangeSet.Change<Content>> entry : order.changes().changes().entrySet()) {
             ChangeSet.Change<Content> change = entry.getValue();
             BlockPos pos = Content.pos(entry.getKey());
-            if (change.before().data() != null && !Content.canBeSaved(level, pos))
+            if (change.before().data() != null && !scene.canBeSaved(pos))
                 throw unreadable(change.before().state().getBlock().getName(), pos);
             if (change.after().data() == null)
                 continue;
@@ -55,11 +56,14 @@ final class Contents {
             if (size > 0)
                 arriving.merge(ChunkPos.containing(pos), new Arriving(size, pos), Arriving::and);
         }
-        for (Decoration decoration : order.decorations())
-            if (!decoration.canBeRead(level))
-                throw unreadable(decoration.name(), decoration.pos());
-        for (Map.Entry<ChunkPos, Arriving> entry : arriving.entrySet())
-            checkSize(order, entry.getKey(), entry.getValue());
+        scene.ask(() -> {
+            for (Decoration decoration : order.decorations())
+                if (!decoration.canBeRead(level))
+                    throw unreadable(decoration.name(), decoration.pos());
+            for (Map.Entry<ChunkPos, Arriving> entry : arriving.entrySet())
+                checkSize(order, entry.getKey(), entry.getValue());
+            return null;
+        });
     }
 
     private static Refusal unreadable(Component name, BlockPos pos) {

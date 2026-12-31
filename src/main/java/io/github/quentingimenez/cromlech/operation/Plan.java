@@ -33,6 +33,11 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /** A project with the world as it is now: what is chosen, and what would change. */
 public record Plan(Project project, Scene scene, Selection selection, Cell pivot, ChangeSet<Content> changes) {
+    /** The blocks next to those which change tell whether they hold. */
+    private static final int NEXT = 1;
+    /** How far the ground is looked at, up and down: the rest is only read when it is needed. */
+    private static final int GROUND = 24;
+
     public static Plan of(Project project, Scene scene, int largestVolume) throws Refusal {
         ServerLevel level = scene.level();
         Selection selection = Selection.of(project, scene, largestVolume);
@@ -41,18 +46,22 @@ public record Plan(Project project, Scene scene, Selection selection, Cell pivot
         int up = project.motion().shift().y();
         if (selection.bottom() + (long) up > level.getMaxY() || selection.top() + (long) up < level.getMinY())
             throw new Refusal("out_of_world");
-        Selection.checkLoaded(arrival(project.motion(), selection, pivot), level);
-        Selection.checkLoaded(
-                project.added().stream().map(pos -> project.motion().apply(Content.cell(pos), pivot).column()).toList(),
-                level);
+        int under = project.healsGround() ? GROUND : NEXT;
+        Selection.prepare(scene, arrival(project.motion(), selection, pivot), NEXT, selection.bottom() + up - under,
+                selection.top() + up + NEXT);
+        for (BlockPos pos : project.added()) {
+            Cell to = project.motion().apply(Content.cell(pos), pivot);
+            Selection.prepare(scene, Set.of(to.column()), NEXT, to.y() - under, to.y() + NEXT);
+        }
         if (project.healsGround() && !project.isCopy())
-            Selection.checkLoaded(columns(selection), Landscape.AROUND, level);
+            Selection.prepare(scene, columns(selection), Landscape.AROUND, selection.bottom() - GROUND,
+                    selection.top() + GROUND);
         WorldPalette palette = new WorldPalette(level);
         ChangeSet<Content> changes = Planner.plan(selection.cells(), pivot, project.motion(), project.isCopy(), palette,
                 scene::read, project.healsGround() ? palette : null);
         // A move changes twice what is chosen at most: the rest is ground
         if (changes.changes().size() > 2L * largestVolume)
-            throw new Refusal("too_large", changes.changes().size(), 2L * largestVolume);
+            throw new TooLarge("too_large", largestVolume);
         for (Cell cell : changes.changes().keySet())
             if (level.isOutsideBuildHeight(cell.y()))
                 throw new Refusal("out_of_world");

@@ -419,7 +419,10 @@ public class Stage3GameTest {
         helper.getLevel().getChunk(helper.absolutePos(STONE).east(6100));
         viewer.workshop().tick();
         helper.assertTrue(viewer.packets().isEmpty(), "Drawn again because of another place");
-        helper.getLevel().getChunk(helper.absolutePos(STONE).east(6000));
+        // Those around it too: it may arrive at the edge of a chunk
+        for (int x = -16; x <= 16; x += 16)
+            for (int z = -16; z <= 16; z += 16)
+                helper.getLevel().getChunk(helper.absolutePos(STONE).offset(6000 + x, 0, z));
         viewer.workshop().tick();
         helper.assertFalse(viewer.packets().isEmpty(), "Not drawn once loaded");
         Viewer.leave(viewer);

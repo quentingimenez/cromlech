@@ -115,6 +115,32 @@ class PlannerTest {
         assertEquals(Piece.AIR, ground.get(at(11)));
     }
 
+    /** In a hollow bar chosen with its two ends, one of which is open: no air of it goes along. */
+    @Test
+    void airGetsOutByTheOnlyOpenEnd() {
+        int length = 5;
+        for (Cell way : List.of(new Cell(1, 0, 0), new Cell(-1, 0, 0), new Cell(0, 1, 0), new Cell(0, -1, 0),
+                new Cell(0, 0, 1), new Cell(0, 0, -1))) {
+            Ground around = new Ground();
+            Set<Cell> bar = new HashSet<>();
+            for (int along = 0; along < length; along++)
+                for (int a = -1; a <= 1; a++)
+                    for (int b = -1; b <= 1; b++) {
+                        Cell cell = way.x() != 0
+                                ? new Cell(way.x() * along, a, b)
+                                : way.y() != 0 ? new Cell(a, way.y() * along, b) : new Cell(a, b, way.z() * along);
+                        bar.add(cell);
+                        around.set(cell, a == 0 && b == 0 && along > 0 ? Piece.AIR : PLANKS);
+                        around.set(cell.plus(new Cell(20, 0, 0)), STONE);
+                    }
+            around.apply(Planner.plan(bar, Cell.ZERO, Motion.NONE.moved(new Cell(20, 0, 0)), false, Piece.PALETTE,
+                    around::get, null));
+            for (int along = 1; along < length; along++)
+                assertEquals(STONE, around.get(new Cell(20 + way.x() * along, way.y() * along, way.z() * along)),
+                        way + " " + along);
+        }
+    }
+
     @Test
     void airGetsOutThroughACorridor() {
         // The end is open, the two other blocks of the corridor have walls all around

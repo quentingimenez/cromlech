@@ -161,8 +161,7 @@ public interface Edit {
         return project -> {
             for (BlockPos point : project.points())
                 checkInReach(Content.cell(point.offset(by)));
-            Optional<Height> height = project.height()
-                    .map(old -> new Height(old.bottom() + by.getY(), old.top() + by.getY()));
+            Optional<Height> height = project.height().map(old -> old.moved(by.getY()));
             if (height.isPresent() && !height.get().isInAWorld())
                 throw new Refusal("out_of_world");
             return project.withPoints(moved(project.points(), by)).withHeight(height)

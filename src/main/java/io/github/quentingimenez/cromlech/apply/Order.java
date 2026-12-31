@@ -9,10 +9,13 @@ import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
+import io.github.quentingimenez.cromlech.world.Scene;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.util.List;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 
 /**
  * Everything a change of the world needs, worked out and not done yet.
@@ -22,7 +25,7 @@ import net.minecraft.server.level.ServerLevel;
  *            arrive around somebody and lock them in
  */
 public record Order(Kind kind, int number, Project before, Project after, ServerLevel level, ChangeSet<Content> changes,
-        List<Decoration> decorations, Space space, Extras extras, Report report) {
+        List<Decoration> decorations, Space space, Extras extras, Report report, Touched touched) {
     public enum Kind {
         APPLY,
         UNDO,
@@ -38,13 +41,28 @@ public record Order(Kind kind, int number, Project before, Project after, Server
                 && report.warnsLike(other.report, changes.reachOfMachines(palette));
     }
 
+    /** Also with the same project, as it was when it was told. */
+    boolean isAsTold(Order told) {
+        return this.isLike(told) && before.equals(told.before);
+    }
+
     /** Whether it can be done at all. */
-    public void check() throws Refusal {
+    void check(Scene scene) throws Refusal {
         if (!report.bound().isEmpty()) {
             BlockPos pos = Content.pos(report.bound().getFirst());
-            Content there = Content.read(level, pos);
+            Content there = scene.read(report.bound().getFirst());
             throw new Refusal("bound_to_place", there.state().getBlock().getName(), pos.toShortString());
         }
-        Contents.check(this);
+        Contents.check(scene, this);
+    }
+
+    /** Somebody else may have taken its number while it was worked out. */
+    Order numbered(int other) {
+        return new Order(kind, other, before, after, level, changes, decorations, space, extras, report, touched);
+    }
+
+    /** Where something changes, or was: after a crash, the disk may still have it there. */
+    Set<ChunkPos> chunks() {
+        return Saved.chunks(touched.chunks(), decorations);
     }
 }

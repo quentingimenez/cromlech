@@ -50,7 +50,6 @@ import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
 import net.minecraft.network.protocol.game.ServerboundAcceptTeleportationPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket;
-import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.dialog.ActionButton;
 import net.minecraft.server.dialog.Dialog;
 import net.minecraft.server.dialog.MultiActionDialog;
@@ -90,24 +89,39 @@ public final class Viewer {
 
     private Viewer(GameTestHelper helper, GameType mode, GameProfile profile) {
         this.helper = helper;
-        MinecraftServer server = helper.getLevel().getServer();
-        CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
-        this.player = new ServerPlayer(server, helper.getLevel(), cookie.gameProfile(), cookie.clientInformation());
-        this.connection = new Connection(PacketFlow.SERVERBOUND) {
+        this.connection = connect(profile, this::receive);
+        this.player = join(helper.getLevel(), profile, mode, connection);
+        this.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 5, 4))));
+        this.forgetPackets();
+    }
+
+    private static Connection connect(GameProfile profile, Consumer<Packet<?>> receiver) {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND) {
             @Override
             public void send(Packet<?> packet, @Nullable ChannelFutureListener listener, boolean flush) {
-                Viewer.this.receive(packet);
+                receiver.accept(packet);
             }
         };
         new EmbeddedChannel(connection);
         // Done while logging in
-        connection.getPacketContext().set((PacketContext.Key<GameProfile>) PacketContext.GAME_PROFILE,
-                cookie.gameProfile());
-        server.getPlayerList().placeNewPlayer(connection, player, cookie);
+        connection.getPacketContext().set((PacketContext.Key<GameProfile>) PacketContext.GAME_PROFILE, profile);
+        return connection;
+    }
+
+    private static ServerPlayer join(ServerLevel level, GameProfile profile, GameType mode, Connection connection) {
+        CommonListenerCookie cookie = CommonListenerCookie.createInitial(profile, false);
+        ServerPlayer player = new ServerPlayer(level.getServer(), level, profile, cookie.clientInformation());
+        level.getServer().getPlayerList().placeNewPlayer(connection, player, cookie);
         player.setGameMode(mode);
         player.connection.handleAcceptPlayerLoad(new ServerboundPlayerLoadedPacket());
-        this.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 5, 4))));
-        this.forgetPackets();
+        return player;
+    }
+
+    /** Somebody who is online and looks at nothing, outside of the tests of the game. */
+    static ServerPlayer join(ServerLevel level, String name) {
+        GameProfile profile = new GameProfile(UUID.randomUUID(), name);
+        return join(level, profile, GameType.CREATIVE, connect(profile, packet -> {
+        }));
     }
 
     /** Goes there, and tells the server like a real game does. */

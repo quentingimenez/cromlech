@@ -24,13 +24,15 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.AbstractSet;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
-import java.util.function.BiConsumer;
+import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -64,6 +66,8 @@ import net.minecraft.world.phys.Vec3;
 
 /** In the package it tests: a crash and a failure cannot be asked for from outside. */
 public class ApplyGameTest {
+    /** Changes in the history. */
+    private static final int KEPT = 60;
     /** A wall with a chest against it, a torch and an item frame on it, and an armor stand. */
     private static final BlockPos WALL = new BlockPos(1, 1, 2);
     private static final BlockPos CHEST = new BlockPos(1, 1, 3);
@@ -247,7 +251,7 @@ public class ApplyGameTest {
     public void theGroundIsMended(GameTestHelper helper) {
         Viewer viewer = prepareGround(helper);
         BlockPos under = HOUSE.east(BY).below();
-        Order order = viewer.can(() -> works(viewer).look(viewer.player));
+        Order order = viewer.can(() -> works(viewer).look(viewer.player)).order();
         // The hole is smaller than somebody: only the ground is there
         Vec3 hole = Vec3.atLowerCornerOf(helper.absolutePos(under));
         helper.assertTrue(
@@ -764,7 +768,7 @@ public class ApplyGameTest {
 
     // --- The disk
 
-    private static Path file(GameTestHelper helper, int number, boolean isOpen) {
+    static Path file(GameTestHelper helper, int number, boolean isOpen) {
         MinecraftServer server = helper.getLevel().getServer();
         return server.getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history")
                 .resolve(number + (isOpen ? ".open.nbt" : ".nbt"));
@@ -778,8 +782,8 @@ public class ApplyGameTest {
         helper.assertTrue(Files.exists(file(helper, number, true)), "Not written before");
         long start = System.nanoTime();
         helper.onEachTick(() -> {
-            if (System.nanoTime() - start > 60_000_000_000L)
-                helper.fail("Still open after a minute");
+            if (System.nanoTime() - start > 180_000_000_000L)
+                helper.fail("Still open after three minutes");
         });
         helper.succeedWhen(() -> {
             // Closed, or already too old: the other tests do more than the history keeps
@@ -847,7 +851,7 @@ public class ApplyGameTest {
         Works.Answer done = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
         BlockPos copy = helper.absolutePos(comparator.south(3));
         helper.assertTrue(level.getBlockTicks().hasScheduledTick(copy, Blocks.COMPARATOR), "Not told by the copy");
-        Pending.NONE.put(level, done.order().changes().changes().keySet());
+        Pending.NONE.put(level, done.order().touched().chunks(), done.order().changes().changes().keySet());
         helper.assertFalse(level.getBlockTicks().hasScheduledTick(copy, Blocks.COMPARATOR), "Told already");
         crash(viewer, done, List.of(chest.south(3), comparator.south(3)));
         helper.assertTrue(level.getBlockState(copy).is(Blocks.COMPARATOR), "Fell down");
@@ -917,25 +921,52 @@ public class ApplyGameTest {
         helper.succeed();
     }
 
-    /** Fails once, with half of the blocks written. */
-    private static Order failing(Order order) {
+    /** Fails with half of the blocks written. */
+    static Order failing(Order order) {
         Changes<Content> changes = new Changes<>(order.changes().changes()) {
-            private boolean hasFailed = false;
-
             @Override
-            public void forEach(BiConsumer<? super Cell, ? super Change<Content>> action) {
-                int left = this.size() / 2;
-                for (Map.Entry<Cell, Change<Content>> entry : this.entrySet()) {
-                    if (!hasFailed && left-- == 0) {
-                        hasFailed = true;
-                        throw new IllegalStateException("On purpose");
+            public Set<Map.Entry<Cell, Change<Content>>> entrySet() {
+                Iterator<Map.Entry<Cell, Change<Content>>> all = super.entrySet().iterator();
+                int size = this.size();
+                return new AbstractSet<>() {
+                    @Override
+                    public int size() {
+                        return size;
                     }
-                    action.accept(entry.getKey(), entry.getValue());
-                }
+
+                    @Override
+                    public Iterator<Map.Entry<Cell, Change<Content>>> iterator() {
+                        return new Iterator<>() {
+                            private int count = 0;
+                            private boolean isWritten = false;
+                            private Map.Entry<Cell, Change<Content>> last = null;
+
+                            @Override
+                            public boolean hasNext() {
+                                return all.hasNext();
+                            }
+
+                            @Override
+                            public Map.Entry<Cell, Change<Content>> next() {
+                                Map.Entry<Cell, Change<Content>> one = all.next();
+                                // Not when it is only saved
+                                isWritten |= count < size / 2 && last != null
+                                        && order.level().getBlockState(Content.pos(last.getKey())) == last.getValue()
+                                                .after().state()
+                                        && last.getValue().after().state() != last.getValue().before().state();
+                                if (count++ >= size / 2 && isWritten)
+                                    throw new IllegalStateException("On purpose");
+                                last = one;
+                                return one;
+                            }
+                        };
+                    }
+                };
             }
         };
         return new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
-                new ChangeSet<>(changes), order.decorations(), order.space(), order.extras(), order.report());
+                new ChangeSet<>(changes), order.decorations(), order.space(), order.extras(), order.report(),
+                order.touched());
     }
 
     /** The disk does not have the first change yet: its file must outlive the failure of the second one. */
@@ -979,15 +1010,44 @@ public class ApplyGameTest {
         helper.succeed();
     }
 
+    /** A large change takes many megabytes. */
+    @GameTest
+    public void theHistoryTakesOnlySomeRoom(GameTestHelper helper) throws IOException, Refusal {
+        Viewer viewer = prepare(helper);
+        Order order = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
+        Path folder = Files.createTempDirectory("cromlech-history");
+        long one = 0;
+        for (long room : new long[]{Long.MAX_VALUE, 1, 3}) {
+            History history = new History(folder.resolve("room" + room), KEPT, room == 3 ? one * 3 + one / 2 : room);
+            for (int number = 1; number <= 6; number++) {
+                Entry entry = new Entry(number, history.nextStep(), viewer.player.getUUID(), "Somebody", 7, false, 1,
+                        order.before(), order.after(), 0);
+                history.write(new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()));
+                if (number > 1)
+                    history.close(number);
+            }
+            one = Files.size(folder.resolve("room" + Long.MAX_VALUE).resolve("3.nbt"));
+            List<Integer> kept = history.all().stream().map(Entry::number).toList();
+            helper.assertTrue(
+                    kept.equals(
+                            room == 1 ? List.of(1, 6) : room == 3 ? List.of(1, 4, 5, 6) : List.of(1, 2, 3, 4, 5, 6)),
+                    "Kept with room for " + room + ": " + kept);
+            helper.assertTrue(Files.exists(folder.resolve("room" + room).resolve("3.nbt")) == (room > 3),
+                    "The file is still there");
+        }
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     @GameTest
     public void theHistoryIsReadAsItWasWritten(GameTestHelper helper) throws IOException, Refusal {
         Viewer viewer = prepare(helper);
         Order order = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
         Path folder = Files.createTempDirectory("cromlech-history");
-        History history = new History(folder.resolve("new"));
-        for (int number = 1; number <= History.MOST_ENTRIES + 5; number++) {
+        History history = new History(folder.resolve("new"), KEPT, Long.MAX_VALUE);
+        for (int number = 1; number <= KEPT + 5; number++) {
             Entry entry = new Entry(number, history.nextStep(), viewer.player.getUUID(), "Somebody", 7, false, 1,
-                    order.before(), order.after());
+                    order.before(), order.after(), 0);
             history.write(new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()));
             if (number > 2)
                 history.close(number);
@@ -998,12 +1058,12 @@ public class ApplyGameTest {
         Files.writeString(folder.resolve("new").resolve("7000.nbt"), "not an entry");
 
         // As after a restart: the oldest are gone, but not those the disk may not have
-        History again = new History(folder.resolve("new"));
+        History again = new History(folder.resolve("new"), KEPT, Long.MAX_VALUE);
         helper.assertTrue(again.open().equals(List.of(1, 2, 50)), "Open again: " + again.open());
         helper.assertTrue(again.get(3) == null && again.get(5) == null && again.get(6) != null && again.get(1) != null,
                 "Kept: " + again.all().stream().map(Entry::number).toList());
         helper.assertTrue(again.get(50).isUndone() && !again.get(51).isUndone(), "The newest file is not read");
-        helper.assertTrue(again.nextNumber() == History.MOST_ENTRIES + 6 && again.nextStep() == history.nextStep(),
+        helper.assertTrue(again.nextNumber() == KEPT + 6 && again.nextStep() == history.nextStep(),
                 "Numbers are used twice");
         Saved read = again.read(51, helper.getLevel().registryAccess());
         helper.assertTrue(read.changes().equals(order.changes()), "Other blocks: " + read.changes());

@@ -8,7 +8,7 @@ import io.github.quentingimenez.cromlech.core.Halo;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Outline;
 import io.github.quentingimenez.cromlech.core.Segment;
-import io.github.quentingimenez.cromlech.operation.Plan;
+import io.github.quentingimenez.cromlech.operation.Sketch;
 import io.github.quentingimenez.cromlech.project.OutlineStyle;
 import io.github.quentingimenez.cromlech.project.PlayerSettings;
 import io.github.quentingimenez.cromlech.project.Project;
@@ -50,8 +50,10 @@ public final class Previews {
     private static final Map<UUID, Drawing> DRAWINGS = new HashMap<>();
     /** The sections which are not shown yet, the nearest first, with all the covers the player may see there. */
     private static final Map<UUID, Map<SectionPos, List<Cover>>> LATE = new HashMap<>();
-    /** A large preview comes little by little: neither the server nor the game of the player waits for it. */
-    static final int SECTIONS_AT_ONCE = 40;
+    /** A small preview is shown at once, however late the server is. */
+    private static final int FEWEST_SECTIONS_AT_ONCE = 6;
+    /** A large one comes little by little: neither the server nor the game of the player waits for it. */
+    static long nanosToShow = 8_000_000;
     /** The blocks a player tried to break and may not. */
     private static final Map<UUID, Set<BlockPos>> REFUSED = new HashMap<>();
     // Our own packets are already right
@@ -60,32 +62,39 @@ public final class Previews {
     private Previews() {
     }
 
-    /** Draws a project for a player, in place of what they saw before. Without a plan, only the points are known. */
-    public static void show(ServerPlayer player, Project project, @Nullable Plan plan, PreviewMode mode,
-            PlayerSettings settings, int heldPoint) {
-        cover(player, plan == null ? Cover.none(player.level()) : new Cover(plan.level(), plan.changes(), mode));
+    /**
+     * Draws a project for a player, in place of what they saw before.
+     *
+     * @param sketch
+     *            nothing when only the points are known
+     * @param cover
+     *            nothing to leave the blocks as they see them
+     */
+    public static void show(ServerPlayer player, Project project, @Nullable Sketch sketch, @Nullable Cover cover,
+            PreviewMode mode, PlayerSettings settings, int heldPoint) {
+        if (cover != null)
+            cover(player, cover);
         removeDrawing(player);
         if (project.points().isEmpty())
             return;
         Drawing drawing = new Drawing(project.points().getFirst());
         for (int i = 0; i < project.points().size(); i++)
             drawing.addPoint(project.points().get(i), i + 1, i == heldPoint);
-        if (plan != null) {
+        if (sketch != null) {
             // The other views show it with the blocks themselves
             if (mode == PreviewMode.BEFORE) {
-                addHalo(drawing, plan, project.removed(), settings.before().color());
-                addHalo(drawing, plan, project.added(), DyeColor.LIME);
+                addHalo(drawing, player.level(), project.removed(), settings.before().color());
+                addHalo(drawing, player.level(), project.added(), DyeColor.LIME);
             }
-            addOutline(drawing, plan.outlineBefore(), settings.before(), Drawing.THIN);
+            addOutline(drawing, sketch.before(), settings.before(), Drawing.THIN);
             if (!project.motion().equals(Motion.NONE))
-                addOutline(drawing, plan.outlineAfter(), settings.after(), Drawing.THICK);
+                addOutline(drawing, sketch.after(), settings.after(), Drawing.THICK);
         }
         drawing.show(player);
         DRAWINGS.put(player.getUUID(), drawing);
     }
 
-    private static void addHalo(Drawing drawing, Plan plan, List<BlockPos> blocks, DyeColor color) {
-        ServerLevel level = plan.level();
+    private static void addHalo(Drawing drawing, ServerLevel level, List<BlockPos> blocks, DyeColor color) {
         drawing.addHalo(blocks.stream().map(Content::cell).collect(Collectors.toSet()), new Halo.World() {
             @Override
             public boolean isOpaque(Cell cell) {
@@ -150,26 +159,28 @@ public final class Previews {
                 .forEach(section -> next.put(section,
                         Stream.concat(late.getOrDefault(section, List.of()).stream(), Stream.of(old)).toList()));
         LATE.put(player.getUUID(), next);
-        showLate(player);
+        showLate(player, System.nanoTime() + nanosToShow);
     }
 
     /** Goes on with what is not shown yet. */
     public static void tick(MinecraftServer server) {
+        long deadline = System.nanoTime() + nanosToShow;
         for (UUID id : List.copyOf(LATE.keySet()))
             if (server.getPlayerList().getPlayer(id) instanceof ServerPlayer player)
-                showLate(player);
+                showLate(player, deadline);
             else
                 LATE.remove(id);
     }
 
-    private static void showLate(ServerPlayer player) {
+    private static void showLate(ServerPlayer player, long deadline) {
         Map<SectionPos, List<Cover>> late = LATE.get(player.getUUID());
         Cover known = COVERS.get(player.getUUID());
         Cover cover = known == null ? Cover.none(player.level()) : known;
         IS_OURS.set(true);
         try {
             Iterator<Map.Entry<SectionPos, List<Cover>>> next = late.entrySet().iterator();
-            for (int count = 0; count < SECTIONS_AT_ONCE && next.hasNext(); count++) {
+            for (int count = 0; next.hasNext()
+                    && (count < FEWEST_SECTIONS_AT_ONCE || System.nanoTime() - deadline < 0); count++) {
                 Map.Entry<SectionPos, List<Cover>> section = next.next();
                 cover.show(section.getKey(), section.getValue(), player.connection::send);
                 next.remove();
@@ -223,6 +234,11 @@ public final class Previews {
             if (holder != null)
                 out.accept(ClientboundBlockEntityDataPacket.create(holder));
         }
+    }
+
+    /** Whether some of it still has to be sent. */
+    public static boolean isLate(ServerPlayer player) {
+        return LATE.containsKey(player.getUUID());
     }
 
     public static boolean isCovered(ServerPlayer player) {

@@ -32,14 +32,22 @@ import org.jspecify.annotations.Nullable;
  * whole change: one which is still open when the server starts was cut by a crash.
  */
 public final class History {
-    static final int MOST_ENTRIES = 100;
+    private static final String ASIDE = ".aside";
     private static final Pattern NAME = Pattern.compile("(\\d{1,9})(\\.open)?\\.nbt");
 
     private final Path folder;
+    private final int mostEntries;
+    private final long mostBytes;
     private final Map<Integer, Entry> entries = new TreeMap<>();
 
-    History(Path folder) {
+    /**
+     * @param mostBytes
+     *            how much room it may take
+     */
+    History(Path folder, int mostEntries, long mostBytes) {
         this.folder = folder;
+        this.mostEntries = mostEntries;
+        this.mostBytes = mostBytes;
         if (!Files.isDirectory(folder))
             return;
         try (Stream<Path> files = Files.list(folder)) {
@@ -47,6 +55,9 @@ public final class History {
                 Matcher name = NAME.matcher(file.getFileName().toString());
                 if (name.matches())
                     this.readHeader(file, name.group(2) != null);
+                // A crash cut the change it was kept for: the open file is enough to finish it
+                else if (file.getFileName().toString().endsWith(ASIDE))
+                    Files.delete(file);
             }
         } catch (IOException exception) {
             Cromlech.LOGGER.error("The history cannot be read", exception);
@@ -117,11 +128,40 @@ public final class History {
         }
     }
 
+    private Path aside(int number) {
+        return folder.resolve(number + ASIDE);
+    }
+
     /** Once this returns, the change can be finished whatever happens. */
     void write(Saved saved) throws IOException {
+        this.writeFile(saved);
+        this.put(saved.entry());
+    }
+
+    /** The part which does not need the thread of the server. */
+    void writeFile(Saved saved) throws IOException {
         Files.createDirectories(folder);
-        SafeFile.write(saved.write(), this.file(saved.entry().number(), true));
-        entries.put(saved.entry().number(), saved.entry());
+        int number = saved.entry().number();
+        Path open = this.file(number, true);
+        // The disk may still need what this file tells: it comes back if the change fails
+        if (Files.exists(open))
+            Files.copy(open, this.aside(number), StandardCopyOption.REPLACE_EXISTING);
+        else
+            Files.deleteIfExists(this.aside(number));
+        SafeFile.write(saved.write(), open);
+    }
+
+    void put(Entry entry) {
+        entries.put(entry.number(), entry);
+    }
+
+    /** The change happened: what was before it is not needed any more. */
+    void settle(int number) {
+        try {
+            Files.deleteIfExists(this.aside(number));
+        } catch (IOException exception) {
+            Cromlech.LOGGER.warn("An old file of entry {} of the history cannot be deleted", number, exception);
+        }
     }
 
     /** The disk has the whole change. */
@@ -134,12 +174,16 @@ public final class History {
     }
 
     private void forgetOldest() throws IOException {
-        List<Integer> open = this.open();
-        for (Entry entry : entries.values().stream().sorted(Comparator.comparingInt(Entry::step))
-                .limit(Math.max(0, entries.size() - MOST_ENTRIES)).toList()) {
-            if (open.contains(entry.number()))
+        int kept = 0;
+        long bytes = 0;
+        for (Entry entry : entries.values().stream().sorted(Comparator.comparingInt(Entry::step).reversed()).toList()) {
+            Path file = this.file(entry.number(), false);
+            bytes += Files.exists(file) ? Files.size(file) : 0;
+            kept++;
+            // The last one is always kept, and those the disk may not have too
+            if (kept == 1 || kept <= mostEntries && bytes <= mostBytes || Files.exists(this.file(entry.number(), true)))
                 continue;
-            Files.deleteIfExists(this.file(entry.number(), false));
+            Files.deleteIfExists(file);
             entries.remove(entry.number());
         }
     }
@@ -147,9 +191,13 @@ public final class History {
     /** The change did not happen: back to what was known before. */
     void drop(int number, @Nullable Entry before) {
         try {
-            Files.deleteIfExists(this.file(number, true));
+            if (Files.exists(this.aside(number)))
+                Files.move(this.aside(number), this.file(number, true), StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            else
+                Files.deleteIfExists(this.file(number, true));
         } catch (IOException exception) {
-            Cromlech.LOGGER.error("Entry {} of the history cannot be deleted", number, exception);
+            Cromlech.LOGGER.error("Entry {} of the history cannot be put back", number, exception);
         }
         if (before == null)
             entries.remove(number);

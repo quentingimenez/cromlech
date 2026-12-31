@@ -48,19 +48,18 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
 
     /** Where something changes, or was: after a crash, the disk may still have it there. */
     Set<ChunkPos> chunks() {
-        return chunks(changes, decorations);
+        return chunks(Touched.of(changes).chunks(), decorations);
     }
 
-    static Set<ChunkPos> chunks(ChangeSet<Content> changes, List<Decoration> decorations) {
-        Set<ChunkPos> chunks = places(changes, decorations);
+    static Set<ChunkPos> chunks(Set<ChunkPos> touched, List<Decoration> decorations) {
+        Set<ChunkPos> chunks = places(touched, decorations);
         decorations.forEach(decoration -> decoration.takenFrom().ifPresent(chunks::add));
         return chunks;
     }
 
     /** Without where a cart rolled away. A painting may be in the chunk next to its wall. */
-    static Set<ChunkPos> places(ChangeSet<Content> changes, List<Decoration> decorations) {
-        Set<ChunkPos> chunks = new HashSet<>();
-        changes.changes().keySet().forEach(cell -> chunks.add(new ChunkPos(cell.x() >> 4, cell.z() >> 4)));
+    static Set<ChunkPos> places(Set<ChunkPos> touched, List<Decoration> decorations) {
+        Set<ChunkPos> chunks = new HashSet<>(touched);
         decorations.forEach(decoration -> chunks.addAll(decoration.chunks()));
         return chunks;
     }

@@ -6,11 +6,13 @@
   "mixins": [
     "CommandSourceStackAccessor",
     "EntityStorageAccessor",
+    "LevelMixin",
     "PersistentEntitySectionManagerAccessor",
     "SavedDataStorageMixin",
     "ServerCommonPacketListenerImplMixin",
     "ServerGamePacketListenerImplMixin",
-    "ServerLevelAccessor"
+    "ServerLevelAccessor",
+    "ServerLevelMixin"
   ],
   "injectors": {
     "defaultRequire": 1

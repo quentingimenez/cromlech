@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
 import java.util.HashMap;
@@ -105,12 +106,32 @@ class CellsTest {
         Map<Cell, Change<String>> visited = new HashMap<>();
         changes.forEach(visited::put);
         assertEquals(expected, visited);
+        assertEquals(expected.size(), changes.entrySet().size());
+        Set<Cell> boxes = new HashSet<>();
+        changes.visitBoxes((x, y, z) -> assertTrue(boxes.add(new Cell(x >> 3, y >> 3, z >> 3)), "Told twice"));
+        Set<Cell> expectedBoxes = new HashSet<>();
+        expected.keySet().forEach(cell -> expectedBoxes.add(new Cell(cell.x() >> 3, cell.y() >> 3, cell.z() >> 3)));
+        assertEquals(expectedBoxes, boxes);
         for (Step step : steps)
             assertEquals(expected.containsKey(step.cell()), changes.keySet().contains(step.cell()));
         changes.entrySet().removeIf(entry -> entry.getValue().from() == null);
         expected.entrySet().removeIf(entry -> entry.getValue().from() == null);
         assertEquals(expected, new HashMap<>(changes));
         assertEquals(expected.size(), changes.size());
+    }
+
+    @Test
+    void theWorldEndsWhereItsPlacesDo() {
+        int far = 1 << 25;
+        int high = 1 << 11;
+        for (Cell last : List.of(new Cell(far - 1, 0, 0), new Cell(1 - far, 0, 0), new Cell(0, high - 1, 0),
+                new Cell(0, -high, 0), new Cell(0, 0, far - 1), new Cell(0, 0, 1 - far))) {
+            assertEquals(last, Boxes.unpack(Boxes.pack(last.x(), last.y(), last.z())));
+            assertEquals(Set.of(last), new CellSet(Set.of(last)));
+        }
+        for (Cell beyond : List.of(new Cell(far, 0, 0), new Cell(-far, 0, 0), new Cell(0, high, 0),
+                new Cell(0, -high - 1, 0), new Cell(0, 0, far), new Cell(0, 0, -far)))
+            assertThrows(IllegalArgumentException.class, () -> Boxes.pack(beyond.x(), beyond.y(), beyond.z()));
     }
 
     /** What is that far is nowhere: it must not be taken for a place in the world. */

@@ -3,7 +3,8 @@
 */
 package io.github.quentingimenez.cromlech.world;
 
-import io.github.quentingimenez.cromlech.core.ChangeSet;
+import io.github.quentingimenez.cromlech.core.Cell;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
@@ -17,12 +18,11 @@ public final class Comparators {
     }
 
     /** Once every block is there. */
-    public static void tell(ServerLevel level, ChangeSet<Content> changes) {
-        changes.changes().forEach((cell, change) -> {
-            if (!change.before().state().hasAnalogOutputSignal() && !change.after().state().hasAnalogOutputSignal())
-                return;
-            tellAround(level, Content.pos(cell), change.after().state().getBlock());
-        });
+    public static void tell(ServerLevel level, List<Cell> changed) {
+        for (Cell cell : changed) {
+            BlockPos pos = Content.pos(cell);
+            tellAround(level, pos, level.getBlockState(pos).getBlock());
+        }
     }
 
     /** Those which read this place, also through a block. */
