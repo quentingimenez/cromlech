@@ -17,10 +17,14 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCreativeModeSlotPacket;
+import net.minecraft.network.protocol.game.ServerboundUseItemOnPacket;
 import net.minecraft.network.protocol.game.ServerboundUseItemPacket;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.InteractionHand;
@@ -29,6 +33,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** The wand and the commands where they meet the rest of the game: other screens, other hands, other rights. */
 public class Stage3GameTest {
@@ -246,6 +252,76 @@ public class Stage3GameTest {
                 "No new project: " + viewer.told());
         Viewer.leave(viewer);
         helper.succeed();
+    }
+
+    // --- The real world
+
+    @GameTest
+    public void otherHandDoesNothing(GameTestHelper helper) {
+        helper.setBlock(STONE, Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.player.setGameMode(GameType.SURVIVAL);
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, Wand.create());
+        viewer.player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.DIRT, 8));
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(STONE.west())));
+        BlockPos pos = helper.absolutePos(STONE);
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos).add(0, 0.5, 0), Direction.UP, pos, false);
+        for (InteractionHand hand : InteractionHand.values())
+            viewer.player.connection.handleUseItemOn(new ServerboundUseItemOnPacket(hand, hit, 0));
+        helper.assertTrue(project(viewer).points().size() == 1, "The click is lost");
+        helper.assertTrue(helper.getBlockState(STONE.above()).isAir(), "The other hand placed its block");
+        // The game of the player believes that it placed it
+        helper.assertTrue(
+                viewer.packets().stream()
+                        .anyMatch(packet -> packet instanceof ClientboundSetPlayerInventoryPacket item
+                                && item.slot() == Inventory.SLOT_OFFHAND && item.contents().getCount() == 8),
+                "The block is not given back");
+
+        viewer.player.setItemInHand(InteractionHand.OFF_HAND, new ItemStack(Items.ENDER_PEARL, 4));
+        viewer.player.connection.handleUseItem(new ServerboundUseItemPacket(InteractionHand.OFF_HAND, 0, 0, 0));
+        helper.assertTrue(viewer.player.getOffhandItem().getCount() == 4, "The other hand threw its pearl");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The game only remembers which block was hit last, not with what. */
+    @GameTest(maxTicks = 300)
+    public void wandBreaksNothing(GameTestHelper helper) {
+        BlockPos dirt = new BlockPos(4, 4, 5);
+        BlockPos pos = helper.absolutePos(dirt);
+        helper.setBlock(dirt, Blocks.DIRT);
+        Viewer viewer = Viewer.visitor(helper, GameType.SURVIVAL);
+        act(viewer, ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos);
+        act(viewer, ServerboundPlayerActionPacket.Action.ABORT_DESTROY_BLOCK, pos);
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, Wand.create());
+        helper.startSequence().thenExecute(() -> {
+            // At once, the game would finish it later by itself
+            act(viewer, ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos);
+            act(viewer, ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos);
+        }).thenIdle(100).thenExecute(() -> {
+            helper.assertBlockPresent(Blocks.DIRT, dirt);
+            viewer.forgetPackets();
+            act(viewer, ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos);
+            helper.assertBlockPresent(Blocks.DIRT, dirt);
+            helper.assertTrue(
+                    viewer.packets().stream()
+                            .anyMatch(packet -> packet instanceof ClientboundBlockUpdatePacket update
+                                    && update.getPos().equals(pos) && update.getBlockState().is(Blocks.DIRT)),
+                    "The game of the player is not told that the block is still there");
+            viewer.player.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
+                    ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos, Direction.UP, 7));
+            viewer.forgetPackets();
+            viewer.player.connection.tick();
+            helper.assertTrue(
+                    viewer.packets().stream().anyMatch(
+                            packet -> packet instanceof ClientboundBlockChangedAckPacket ack && ack.sequence() == 7),
+                    "Not acknowledged");
+            // With anything else in the hand, the game goes on as usual
+            viewer.player.setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+            act(viewer, ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK, pos);
+            helper.assertTrue(helper.getBlockState(dirt).isAir(), "Nothing can be broken any more");
+            Viewer.leave(viewer);
+        }).thenSucceed();
     }
 
     private static void admin(Viewer viewer) {
