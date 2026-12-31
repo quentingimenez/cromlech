@@ -29,5 +29,6 @@ public class JavaClientTest implements FabricClientGameTest {
                 new PreviewScenario(new JavaGameClient(context, world), null).comeBack();
             }
         });
+        Scenario.README.play(() -> new ReadmeClientTest(context).play());
     }
 }

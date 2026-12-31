@@ -1,0 +1,132 @@
+import groovy.transform.Field
+import java.awt.RenderingHints
+import java.awt.image.BufferedImage
+import java.security.MessageDigest
+import javax.imageio.IIOImage
+import javax.imageio.ImageIO
+import javax.imageio.ImageWriteParam
+
+// The pictures of the README and the icon of the mod, taken in the game: ./gradlew pictures -Pdemo=<the archive>
+// The world is The Spruce City 26.4, by DeathDonkey1: https://www.curseforge.com/minecraft/worlds/the-spruce-city
+// It is not ours to give: whoever takes the pictures downloads it. Another version of it could have changed the places.
+@Field final String DEMO_SHA256 = "c8c1e63b0c405e6e57b9b06c1b41d79ed83452e98912fdbd246f7b9a7396bb81"
+@Field final int ICON_SIZE = 256
+@Field final float QUALITY = 0.9f
+
+def demo = providers.gradleProperty("demo")
+def demoWorld = layout.buildDirectory.dir("demo")
+def run = file("build/run/pictures")
+def shots = new File(run, "screenshots")
+
+// Not in prepareDemo: Gradle skips a copy which has nothing to copy, with its checks
+tasks.register("checkDemo") {
+	description = "Makes sure that -Pdemo is the world the pictures were chosen in."
+	doLast {
+		if (!demo.present)
+			throw new GradleException("Where is the world? -Pdemo=<the archive of The Spruce City 26.4>")
+		def digest = MessageDigest.getInstance("SHA-256")
+		file(demo.get()).eachByte(1 << 20) { bytes, count -> digest.update(bytes, 0, count) }
+		if (digest.digest().encodeHex().toString() != DEMO_SHA256)
+			throw new GradleException("This is not the version of the world the pictures were chosen in: ${demo.get()}")
+	}
+}
+
+tasks.register("prepareDemo", Sync) {
+	description = "Unpacks the part of the world which is on the pictures."
+	dependsOn "checkDemo"
+	into demoWorld
+	if (demo.present) {
+		from(zipTree(demo.get())) {
+			eachFile {
+				def path = it.relativePath.segments.drop(1)
+				def name = path.join("/")
+				def region = name =~ /^dimensions\/minecraft\/overworld\/\w+\/r\.(-?\d+)\.(-?\d+)\.mca$/
+				def isSeen = region && (1..4).contains(region[0][1] as int) && (0..3).contains(region[0][2] as int)
+				// The settings of the world, without its players nor its maps
+				def isSetting = name == "level.dat" ||
+						name ==~ /(dimensions\/minecraft\/overworld\/)?data\/minecraft\/[^\/]+/
+				if (isSeen || isSetting)
+					it.relativePath = new RelativePath(true, path)
+				else
+					it.exclude()
+			}
+			includeEmptyDirs = false
+		}
+	}
+}
+
+loom.runs {
+	pictures {
+		inherit clientGameTest
+		runDir "build/run/pictures"
+		property "cromlech.scenarios", "readme"
+		property "cromlech.demo", demoWorld.get().asFile.path
+	}
+}
+
+tasks.named("runPictures") {
+	dependsOn "prepareDemo"
+	def passed = new File(run, "passed.txt")
+	doFirst {
+		passed.delete()
+		delete shots, new File(run, "saves")
+	}
+	doLast {
+		if (!passed.exists() || !passed.readLines().contains("readme"))
+			throw new GradleException("The pictures were not all taken")
+	}
+}
+
+def saveJpeg = { BufferedImage image, File file ->
+	file.parentFile.mkdirs()
+	def plain = new BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_RGB)
+	plain.createGraphics().drawImage(image, 0, 0, null)
+	def writer = ImageIO.getImageWritersByFormatName("jpeg").next()
+	def settings = writer.defaultWriteParam
+	settings.compressionMode = ImageWriteParam.MODE_EXPLICIT
+	settings.compressionQuality = QUALITY
+	file.withOutputStream { out ->
+		ImageIO.createImageOutputStream(out).withCloseable {
+			writer.output = it
+			writer.write(null, new IIOImage(plain, null, null), settings)
+		}
+	}
+	writer.dispose()
+}
+
+/** The middle of the picture, as a small square. */
+def saveIcon = { BufferedImage image, File file ->
+	int side = image.height
+	def square = image.getSubimage((image.width - side).intdiv(2), 0, side, side)
+	// By halves: at once, most of the pixels would be forgotten
+	while (square.width > ICON_SIZE) {
+		int size = Math.max(ICON_SIZE, square.width.intdiv(2))
+		def smaller = new BufferedImage(size, size, BufferedImage.TYPE_INT_RGB)
+		def graphics = smaller.createGraphics()
+		graphics.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+		graphics.drawImage(square, 0, 0, size, size, null)
+		graphics.dispose()
+		square = smaller
+	}
+	file.parentFile.mkdirs()
+	ImageIO.write(square, "png", file)
+}
+
+tasks.register("pictures") {
+	description = "Takes the pictures of the README and the icon again, in the game. Needs a screen and -Pdemo."
+	group = "documentation"
+	dependsOn "runPictures"
+	doLast {
+		def images = file("docs/images")
+		delete images
+		shots.listFiles().sort().each { shot ->
+			def name = shot.name - ".png"
+			def image = ImageIO.read(shot)
+			if (name == "icon")
+				saveIcon(image, file("src/main/resources/assets/cromlech/icon.png"))
+			else
+				saveJpeg(image, new File(images, name.replace("__", "/") + ".jpg"))
+		}
+		logger.lifecycle("Look at docs/images and at the icon before you commit them.")
+	}
+}

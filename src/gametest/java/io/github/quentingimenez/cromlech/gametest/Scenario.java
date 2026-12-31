@@ -12,7 +12,8 @@ import java.util.Locale;
 
 /** What a client plays, chosen with -Pscenarios. */
 enum Scenario {
-    PREVIEW;
+    PREVIEW,
+    README;
 
     private static final List<String> CHOSEN = List.of(System.getProperty("cromlech.scenarios", "").split(","));
 

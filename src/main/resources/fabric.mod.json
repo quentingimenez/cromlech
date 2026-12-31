@@ -12,6 +12,7 @@
     "issues": "https://github.com/quentingimenez/cromlech/issues"
   },
   "license": "MIT",
+  "icon": "assets/cromlech/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [
