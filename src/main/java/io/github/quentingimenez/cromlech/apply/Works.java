@@ -697,8 +697,17 @@ public final class Works {
         }
         if (!isLoaded)
             return;
-        int written = finish(level, saved, chunks);
         cutChunks = null;
+        int written;
+        try {
+            written = finish(level, saved, chunks);
+        } catch (RuntimeException failure) {
+            // Thrown further, it would stop the server, and again at each start
+            Cromlech.LOGGER.error("Entry {} of the history was cut by a crash and cannot be finished: the next start"
+                    + " tries again", saved.entry().number(), failure);
+            cut.removeFirst();
+            return;
+        }
         Cromlech.LOGGER.info("Entry {} of the history was cut by a crash: finished, {} blocks written",
                 saved.entry().number(), written);
         cut.removeFirst();

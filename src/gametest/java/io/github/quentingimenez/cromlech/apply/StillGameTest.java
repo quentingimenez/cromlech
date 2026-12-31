@@ -328,7 +328,10 @@ public class StillGameTest {
                 .thenWait("some blocks", () -> LargeGameTest.isWritingAfterTick(works.get())).then(() -> {
                     Job job = works.get().jobs.getFirst();
                     int number = job.numbered.order().number();
-                    job.writing = new Writing(alwaysFailing(job.numbered.order()), 1, job.numbered.chunks());
+                    Order order = job.numbered.order();
+                    job.writing = new Writing(new Order(order.kind(), order.number(), order.before(), order.after(),
+                            order.level(), alwaysFailing(order.changes()), order.decorations(), order.space(),
+                            order.extras(), order.report(), order.touched()), 1, job.numbered.chunks());
                     try {
                         works.get().close();
                     } catch (IllegalStateException escaped) {
@@ -337,6 +340,34 @@ public class StillGameTest {
                     helper.assertTrue(works.get().history().open().contains(number), "Nothing would finish it");
                     job.frozen.melt();
                     works.get().history().drop(number, null);
+                }).thenEnd();
+    }
+
+    /** The next start would fail the same way, and the server would never start again. */
+    @GameTest(maxTicks = 8000)
+    public void aRecoveryWhichFailsDoesNotStopTheServer(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<Works> works = new AtomicReference<>();
+        AtomicReference<Integer> number = new AtomicReference<>();
+        site.then(() -> works.set(LargeGameTest.cutWorks(site)))
+                .thenWait("some blocks", () -> LargeGameTest.isWritingAfterTick(works.get())).then(() -> {
+                    Job job = works.get().jobs.getFirst();
+                    Saved saved = job.numbered.saved();
+                    number.set(saved.entry().number());
+                    job.frozen.melt();
+                    works.get().jobs.clear();
+                    works.get().cut.add(new Saved(saved.entry(), alwaysFailing(saved.changes()), saved.decorations(),
+                            saved.space(), saved.extras()));
+                }).thenWait("recovery", () -> {
+                    try {
+                        works.get().tick();
+                    } catch (IllegalStateException escaped) {
+                        throw helper.assertionException("The server would stop at each start");
+                    }
+                    return works.get().cut.isEmpty();
+                }).then(() -> {
+                    helper.assertTrue(works.get().history().open().contains(number.get()), "Never tried again");
+                    works.get().history().drop(number.get(), null);
                 }).thenEnd();
     }
 
@@ -407,8 +438,8 @@ public class StillGameTest {
     }
 
     /** Neither written nor put back. */
-    private static Order alwaysFailing(Order order) {
-        Changes<Content> changes = new Changes<>(order.changes().changes()) {
+    private static ChangeSet<Content> alwaysFailing(ChangeSet<Content> all) {
+        Changes<Content> changes = new Changes<>(all.changes()) {
             @Override
             public Set<Map.Entry<Cell, Change<Content>>> entrySet() {
                 return new AbstractSet<>() {
@@ -431,8 +462,6 @@ public class StillGameTest {
                 throw new IllegalStateException("On purpose");
             }
         };
-        return new Order(order.kind(), order.number(), order.before(), order.after(), order.level(),
-                new ChangeSet<>(changes), order.decorations(), order.space(), order.extras(), order.report(),
-                order.touched());
+        return new ChangeSet<>(changes);
     }
 }

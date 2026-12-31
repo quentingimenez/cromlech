@@ -37,13 +37,13 @@ class LimitsTest {
         assertEquals(new Limits(1, 2, 1),
                 this.read("largest_selection=1\nhistory_changes=2\nhistory_megabytes = 1 \n"));
         assertEquals(new Limits(Limits.MOST_BLOCKS, Limits.MOST_CHANGES, Limits.MOST_MEGABYTES),
-                this.read("largest_selection=10000000\nhistory_changes=1000\nhistory_megabytes=1000000"));
+                this.read("largest_selection=2000000\nhistory_changes=1000\nhistory_megabytes=1000000"));
         assertEquals(new Limits(Limits.DEFAULT.largestSelection(), 100, 7), this.read("history_megabytes=7"));
     }
 
     @Test
     void aMistakeChangesNothingElse() throws IOException {
-        for (String wrong : List.of("0", "-5", "10000001", "99999999999", "many", ""))
+        for (String wrong : List.of("0", "-5", "2000001", "99999999999", "many", ""))
             assertEquals(new Limits(Limits.DEFAULT.largestSelection(), 100, 7),
                     this.read("largest_selection=" + wrong + "\nhistory_megabytes=7"), wrong);
     }

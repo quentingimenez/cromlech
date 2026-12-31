@@ -22,8 +22,11 @@ import net.fabricmc.loader.api.FabricLoader;
  */
 public record Limits(int largestSelection, int historyChanges, int historyMegabytes) {
     public static final Limits DEFAULT = new Limits(1_000_000, 100, 500);
-    /** Above, a server would need too much memory. */
-    static final int MOST_BLOCKS = 10_000_000;
+    /**
+     * Above, a server would need too much memory. And what a crash cut is finished in one tick, while the game gives up
+     * after a minute.
+     */
+    static final int MOST_BLOCKS = 2_000_000;
     static final int MOST_CHANGES = 1_000;
     static final int MOST_MEGABYTES = 1_000_000;
     private static final String SELECTION = "largest_selection";
