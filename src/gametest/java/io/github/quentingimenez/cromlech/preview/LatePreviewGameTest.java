@@ -14,6 +14,8 @@ import net.minecraft.world.level.block.Blocks;
 public class LatePreviewGameTest {
     private static final int SECTIONS = 10;
     private static final int SECTION = 16;
+    /** Six sections at once. The two ends may be in two chunks, wherever the game puts the test: twice as many. */
+    private static final int MOST_TICKS = 3;
 
     @GameTest
     public void aPreviewIsSentLittleByLittle(GameTestHelper helper) {
@@ -35,8 +37,8 @@ public class LatePreviewGameTest {
             helper.assertTrue(viewer.sees(from.offset(by)).is(Blocks.STONE), "The nearest one is not first");
             BlockPos last = from.offset(by).above((SECTIONS - 1) * SECTION);
             helper.assertFalse(viewer.sees(last).is(Blocks.STONE), "The farthest one is there already");
-            Previews.tick(helper.getLevel().getServer());
-            Previews.tick(helper.getLevel().getServer());
+            for (int tick = 0; tick < MOST_TICKS; tick++)
+                Previews.tick(helper.getLevel().getServer());
             helper.assertFalse(Previews.isLate(viewer.player), "Still late");
             helper.assertTrue(viewer.sees(last).is(Blocks.STONE), "The farthest one never came");
         } finally {
