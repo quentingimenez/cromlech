@@ -273,6 +273,9 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public Content withDataOf(Content block, Content data) {
+        // It holds its signal, which goes with the wires around it: they come back as they were
+        if (block.state().is(Blocks.COMPARATOR))
+            return block;
         BlockState state = block.state();
         for (BooleanProperty shown : SHOWN_ITEMS)
             state = state.trySetValue(shown, data.state().getValueOrElse(shown, false));
