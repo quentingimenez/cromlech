@@ -16,9 +16,11 @@ import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.FallingBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -36,7 +38,16 @@ public record ChangedLevel(ServerLevel level, ChangeSet<Content> changes) implem
     /** Whether a block would break or fall at the first change next to it: a torch without its wall, or sand. */
     public static boolean isLoose(LevelReader level, BlockPos pos, BlockState state) {
         return !state.canSurvive(level, pos)
-                || state.getBlock() instanceof Fallable && FallingBlock.isFree(level.getBlockState(pos.below()));
+                || state.getBlock() instanceof Fallable && FallingBlock.isFree(level.getBlockState(pos.below()))
+                || isCut(level, pos, state);
+    }
+
+    /** A piston without its head stays, and deletes whatever is in front of it once it comes back. */
+    private static boolean isCut(LevelReader level, BlockPos pos, BlockState state) {
+        if (!(state.getBlock() instanceof PistonBaseBlock) || !state.getValue(PistonBaseBlock.EXTENDED))
+            return false;
+        BlockState head = level.getBlockState(pos.relative(state.getValue(PistonBaseBlock.FACING)));
+        return !head.is(Blocks.PISTON_HEAD) && !head.is(Blocks.MOVING_PISTON);
     }
 
     @Override
