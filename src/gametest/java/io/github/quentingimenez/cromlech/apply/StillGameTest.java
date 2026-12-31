@@ -3,9 +3,11 @@
 */
 package io.github.quentingimenez.cromlech.apply;
 
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import io.github.quentingimenez.cromlech.apply.LargeGameTest.Site;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.Frozen;
 import java.util.List;
@@ -16,12 +18,16 @@ import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.TagParser;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.vehicle.minecart.MinecartChest;
@@ -31,6 +37,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -285,6 +292,48 @@ public class StillGameTest {
             helper.assertTrue(other.get().told().contains("cromlech.refusal.not_yours"), "Told: " + other.get().told());
             Viewer.leave(other.get());
         }).thenEnd();
+    }
+
+    /** A sign which shows the name of somebody looks for them in the world: only the server may do it. */
+    @GameTest(maxTicks = 8000)
+    public void nobodyIsLookedForBesideTheServer(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<String> from = new AtomicReference<>("");
+        BlockPos sign = new BlockPos(5, 1, 5);
+        site.then(() -> {
+            BlockPos place = site.at(new BlockPos(-8, 30, 5));
+            ArmorStand looked = new ArmorStand(site.level, place.getX(), place.getY(), place.getZ()) {
+                @Override
+                public Component getDisplayName() {
+                    if (!site.level.getServer().isSameThread())
+                        from.set(Thread.currentThread().getName());
+                    return super.getDisplayName();
+                }
+            };
+            looked.setNoGravity(true);
+            looked.addTag("cromlech_looked_for");
+            site.level.addFreshEntity(looked);
+            CompoundTag data = new CompoundTag();
+            try {
+                data = TagParser.parseCompoundFully("{id:'minecraft:sign',allow_op_features:1b,front_text:"
+                        + "{messages:[{selector:'@e[tag=cromlech_looked_for]'},'','','']}}");
+            } catch (CommandSyntaxException impossible) {
+                throw new IllegalStateException(impossible);
+            }
+            site.set(sign, Blocks.OAK_SIGN.defaultBlockState());
+            site.level.setBlockEntity(BlockEntity.loadStatic(site.at(sign), Blocks.OAK_SIGN.defaultBlockState(), data,
+                    site.level.registryAccess()));
+            helper.assertTrue(selects(site, sign), "Nothing to look for");
+            site.viewer.edit(Edit.move(BY, false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            site.isMoved(true);
+            helper.assertTrue(selects(site, sign.offset(BY)), "The sign does not look for anybody any more");
+            helper.assertTrue(from.get().isEmpty(), "Looked for by " + from.get());
+        }).thenEnd();
+    }
+
+    private static boolean selects(Site site, BlockPos sign) {
+        return Content.read(site.level, site.at(sign)).data().toString().contains("@e[tag=cromlech_looked_for]");
     }
 
     /** On top of a cellar, there is the ground. */
