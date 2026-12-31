@@ -326,6 +326,17 @@ public class Stage3GameTest {
         }).thenSucceed();
     }
 
+    @GameTest
+    public void fullInventoryIsTold(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        for (int slot = 0; slot < Inventory.INVENTORY_SIZE; slot++)
+            viewer.player.getInventory().setItem(slot, new ItemStack(Items.DIRT));
+        List<String> told = viewer.types("cromlech wand");
+        helper.assertTrue(told.equals(List.of("cromlech.refusal.no_room")), "Told " + told);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     // --- Rights
 
     private static void admin(Viewer viewer) {
