@@ -1,0 +1,102 @@
+/*
+  Cromlech, under the MIT License: see the LICENSE file.
+*/
+package io.github.quentingimenez.cromlech.gametest;
+
+import io.github.quentingimenez.cromlech.operation.Edit;
+import io.github.quentingimenez.cromlech.preview.PreviewMode;
+import io.github.quentingimenez.cromlech.preview.Previews;
+import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ShapeKind;
+import io.github.quentingimenez.cromlech.tool.Wand;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.stream.IntStream;
+import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
+import net.minecraft.network.protocol.game.ServerboundClientTickEndPacket;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Relative;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignTextSlot;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/** What an audit of the preview found: ways around it. */
+public class Stage4GameTest {
+    private static final BlockPos LOW = new BlockPos(1, 1, 1);
+    private static final int EAST = 3;
+    private static final BlockPos GROUND = LOW.below().east(EAST);
+
+    private static void look(Viewer viewer, PreviewMode mode) {
+        viewer.can(() -> {
+            viewer.workshop().look(viewer.player, mode);
+            return mode;
+        });
+    }
+
+    /** Two blocks on the ground, seen three blocks further to the east. */
+    private static Viewer moved(GameTestHelper helper) {
+        for (int x = 0; x <= 7; x++)
+            helper.setBlock(new BlockPos(x, 0, 1), Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(LOW, LOW.above());
+        viewer.edit(Edit.move(new BlockPos(EAST, 0, 0), false));
+        look(viewer, PreviewMode.AFTER);
+        return viewer;
+    }
+
+    /** From above, straight down: the game says it when a click on a block did nothing. */
+    private static void useDown(Viewer viewer, BlockPos feet, Item item) {
+        viewer.standAt(Vec3.atBottomCenterOf(viewer.helper.absolutePos(feet)));
+        viewer.player.setXRot(90);
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(item));
+        viewer.player.gameMode.useItem(viewer.player, viewer.level(), viewer.player.getMainHandItem(),
+                InteractionHand.MAIN_HAND);
+    }
+
+    /** A project too far to be read is tried again each second: it must cost nothing. */
+    @GameTest
+    public void aFarShapeDoesNotSlowTheServer(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        viewer.can(() -> viewer.workshop().create(viewer.actor(), null, viewer.level().dimension()));
+        viewer.edit(Edit.shape(ShapeKind.POLYGON));
+        BlockPos middle = helper.absolutePos(LOW).offset(20_000, 0, 20_000);
+        for (int i = 0; i < 12; i++) {
+            double angle = Math.PI * (i + 0.5) / 6;
+            viewer.edit(Edit.addPoint(middle.offset((int) (480 * Math.cos(angle)), 0, (int) (480 * Math.sin(angle))),
+                    viewer.level().dimension()));
+        }
+        // The best of a few: the others play at the same time
+        long best = IntStream.range(0, 3).mapToLong(i -> {
+            long start = System.nanoTime();
+            viewer.workshop().redraw(viewer.player.getUUID());
+            return (System.nanoTime() - start) / 1_000_000;
+        }).min().orElseThrow();
+        helper.assertTrue(best < 100, best + " ms each second");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+}
