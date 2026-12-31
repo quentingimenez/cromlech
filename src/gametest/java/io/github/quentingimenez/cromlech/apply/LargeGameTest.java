@@ -857,7 +857,9 @@ public class LargeGameTest {
 
     static int last(Site site, Works works) {
         return works.history().all().stream().filter(entry -> entry.owner().equals(site.viewer.player.getUUID()))
-                .mapToInt(Entry::number).max().orElseThrow();
+                .mapToInt(Entry::number).max()
+                // Any other exception stops the server, with all the tests
+                .orElseThrow(() -> site.helper.assertionException("Nothing was done, told " + site.viewer.told()));
     }
 
     /** Its own, which only the test makes go on, a few blocks at each tick. */
