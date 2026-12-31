@@ -109,6 +109,8 @@
   "cromlech.refusal.other_game_version": "Cela a été fait avec une autre version du jeu : impossible de revenir en arrière",
   "cromlech.refusal.cannot_read": "Ce changement est illisible : voir le journal du serveur",
   "cromlech.refusal.cannot_save": "Le disque refuse l'historique : rien n'a changé",
+  "cromlech.refusal.unreadable": "Ce que contient %s en %s ne peut pas être enregistré puis relu : rien n'a changé. Videz-le, ou excluez-le de la sélection",
+  "cromlech.refusal.too_heavy": "Trop de textes ou d'objets seraient réunis en %s : le jeu déconnecterait quiconque s'approche. Rien n'a changé",
   "cromlech.refusal.failed": "Échec, tout a été remis en place : voir le journal du serveur",
   "cromlech.refusal.defect": "Cromlech a un défaut ici et n'a rien fait : voir le journal du serveur",
   "cromlech.refusal.recovering": "Un changement coupé par un arrêt brutal se termine : réessayez dans un instant",

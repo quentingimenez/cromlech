@@ -8,10 +8,13 @@ import java.util.Collection;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.AABB;
 import org.jetbrains.annotations.Nullable;
 
@@ -39,6 +42,25 @@ public record Content(BlockState state, @Nullable CompoundTag data) {
         BlockState state = level.getBlockState(pos);
         BlockEntity holder = state.hasBlockEntity() ? level.getBlockEntity(pos) : null;
         return new Content(state, holder == null ? null : save(holder, level));
+    }
+
+    /** The game drops an item which it cannot write: a stack which is too large, for instance. */
+    public static boolean canBeSaved(ServerLevel level, BlockPos pos) {
+        BlockEntity holder = level.getBlockEntity(pos);
+        ProblemReporter.Collector problems = new ProblemReporter.Collector();
+        if (holder != null)
+            holder.saveWithFullMetadata(TagValueOutput.createWithContext(problems, level.registryAccess()));
+        return !problems.hasAnyProblems();
+    }
+
+    /** Whether nothing gets lost on the way back: the game drops what it does not understand. */
+    public boolean canBeRead(ServerLevel level, BlockPos pos) {
+        BlockEntity holder = this.createHolder(level, pos);
+        if (holder == null)
+            return data == null;
+        ProblemReporter.Collector problems = new ProblemReporter.Collector();
+        holder.loadWithComponents(TagValueInput.create(problems, level.registryAccess(), data));
+        return !problems.hasAnyProblems();
     }
 
     static CompoundTag save(BlockEntity holder, ServerLevel level) {

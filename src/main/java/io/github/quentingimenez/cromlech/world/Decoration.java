@@ -20,6 +20,7 @@ import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.ProblemReporter;
@@ -30,6 +31,7 @@ import net.minecraft.world.entity.EntitySpawnRequest;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.storage.TagValueInput;
 import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
@@ -77,11 +79,14 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         List<Decoration> decorations = new ArrayList<>();
         for (Entity entity : entities) {
             CompoundTag data = save(entity);
-            Entity moved = data == null ? null : create(level, data);
-            if (moved == null)
+            if (data == null)
                 continue;
-            move(moved, pivot, motion);
-            decorations.add(new Decoration(entity.getUUID(), data, place(data), place(save(moved))));
+            Entity moved = create(level, data);
+            // One which cannot be read back does not move: this is refused
+            if (moved != null)
+                move(moved, pivot, motion);
+            decorations.add(
+                    new Decoration(entity.getUUID(), data, place(data), place(save(moved == null ? entity : moved))));
         }
         return decorations;
     }
@@ -154,6 +159,35 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
     private static @Nullable Entity create(ServerLevel level, CompoundTag data) {
         return EntityType.loadEntityRecursive(data, level, new EntitySpawnRequest(EntitySpawnReason.LOAD, false),
                 EntityProcessor.NOP);
+    }
+
+    /** Whether nothing gets lost on the way: the game drops an item which it cannot write or read. */
+    public boolean canBeRead(ServerLevel level) {
+        ProblemReporter.Collector problems = new ProblemReporter.Collector();
+        CompoundTag wanted = data.copy().merge(after);
+        if (!before.isEmpty()) {
+            Entity entity = level.getEntity(id);
+            // Gone since
+            if (entity == null)
+                return true;
+            TagValueOutput output = TagValueOutput.createWithContext(problems, level.registryAccess());
+            entity.save(output);
+            wanted = output.buildResult();
+        }
+        Entity back = create(level, wanted);
+        if (back != null)
+            back.load(TagValueInput.create(problems, level.registryAccess(), wanted));
+        return back != null && !problems.hasAnyProblems();
+    }
+
+    public Component name() {
+        return data.read("id", EntityType.CODEC).map(EntityType::getDescription).orElse(Component.literal("?"));
+    }
+
+    /** Where it is, or where it goes when it is new. */
+    public BlockPos pos() {
+        return (before.isEmpty() ? after : before).read(Entity.TAG_POS, Vec3.CODEC).map(BlockPos::containing)
+                .orElse(BlockPos.ZERO);
     }
 
     private static CompoundTag place(CompoundTag data) {
