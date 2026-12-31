@@ -64,6 +64,11 @@ interface GameClient {
     /** How many wands this game shows in the hotbar. */
     int countWands();
 
+    /** Clicks a button of the window which is open. */
+    void press(int index, String label);
+
+    boolean hasWindow();
+
     /** The key to swap hands. */
     void swapHands();
 }

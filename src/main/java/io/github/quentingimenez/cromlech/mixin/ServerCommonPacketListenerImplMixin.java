@@ -5,12 +5,17 @@ package io.github.quentingimenez.cromlech.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.netty.channel.ChannelFutureListener;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.common.ServerboundCustomClickActionPacket;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(ServerCommonPacketListenerImpl.class)
 public class ServerCommonPacketListenerImplMixin {
@@ -21,5 +26,12 @@ public class ServerCommonPacketListenerImplMixin {
             Previews.filter(game.player, packet, sent -> original.call(sent, sent == packet ? listener : null));
         else
             original.call(packet, listener);
+    }
+
+    // The server is not told which player clicked, only the connection knows
+    @Inject(method = "handleCustomClickAction", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/MinecraftServer;handleCustomClickAction(Lnet/minecraft/resources/Identifier;Ljava/util/Optional;)V"))
+    private void cromlech$readChoice(ServerboundCustomClickActionPacket packet, CallbackInfo ci) {
+        if ((Object) this instanceof ServerGamePacketListenerImpl game && Windows.ACTION.equals(packet.id()))
+            Windows.choose(game.player, packet.payload());
     }
 }
