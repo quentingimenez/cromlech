@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.core;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -16,7 +17,7 @@ import org.junit.jupiter.api.Test;
 
 class SpaceTest {
     /** A floor and a roof with a room between them, at x 3 and z -2. */
-    private final Space room = new Space(List.of(new Cell(3, 4, -2), new Cell(3, 0, -2)));
+    private final Space room = new Space(List.of(List.of(new Cell(3, 4, -2), new Cell(3, 0, -2))));
 
     /** As wide and as high as a player. */
     private static boolean isIn(Space space, double x, double y, double z) {
@@ -62,10 +63,33 @@ class SpaceTest {
         assertTrue(room.holds(new Spot(3, 1, -2), new Spot(4, 2, -1)));
     }
 
+    @Test
+    void betweenTwoPlacesNobodyIsInTheWay() {
+        Space space = new Space(List.of(List.of(new Cell(3, 0, -2)), List.of(new Cell(3, 10, -2))));
+        assertFalse(isIn(space, 3.5, 5, -1.5));
+        assertTrue(isIn(space, 3.5, 0, -1.5));
+        assertTrue(isIn(space, 3.5, 10, -1.5));
+    }
+
+    @Property
+    void whatIsWrittenDownIsTheSame(@ForAll @IntRange(min = -3, max = 3) int x,
+            @ForAll @IntRange(min = -9, max = 9) int y, @ForAll @IntRange(min = -3, max = 3) int z) {
+        Space space = new Space(List.of(List.of(new Cell(0, 5, 1), new Cell(0, 7, 1), new Cell(2, 0, -1)),
+                List.of(new Cell(0, -6, 1), new Cell(-3, 0, 0))));
+        Space read = new Space(space.numbers());
+        assertEquals(isIn(space, x + 0.5, y, z + 0.5), isIn(read, x + 0.5, y, z + 0.5));
+        assertEquals(16, space.numbers().length);
+    }
+
+    @Test
+    void aCutColumnIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new Space(new int[]{1, 2, 3}));
+    }
+
     @Property
     void insideABlockIsAlwaysInTheWay(@ForAll @IntRange(min = -40, max = 40) int x,
             @ForAll @IntRange(min = -40, max = 40) int y, @ForAll @IntRange(min = -40, max = 40) int z) {
-        Space space = new Space(Set.of(new Cell(x, y, z)));
+        Space space = new Space(List.of(Set.of(new Cell(x, y, z))));
         assertTrue(isIn(space, x + 0.5, y, z + 0.5));
         assertEquals(false, isIn(space, x + 2.5, y, z + 0.5));
         assertEquals(false, isIn(space, x + 0.5, y, z + 2.5));
