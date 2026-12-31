@@ -156,3 +156,4 @@ spotless {
 }
 
 apply from: "gradle/clients.gradle"
+apply from: "gradle/pictures.gradle"
