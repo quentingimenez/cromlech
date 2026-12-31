@@ -132,6 +132,58 @@ public class Stage5GameTest {
         return move(helper, new BlockPos(0, 1, 0), new BlockPos(2, 4, 2), new BlockPos(BY, 0, 0));
     }
 
+    @GameTest
+    public void whatWasPutInARoomSinceIsTold(GameTestHelper helper) {
+        Viewer viewer = house(helper);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        BlockPos room = new BlockPos(1 + BY, 2, 1);
+        // Grass grows and snow falls: nobody put them there
+        helper.setBlock(room.above(), Blocks.SNOW);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        chest(helper, room, 5);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED);
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(diamonds(helper.getLevel(), helper.absolutePos(room)) == 5, "The chest went away");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void whatHangsOnAWallWhichGoesIsTold(GameTestHelper helper) {
+        helper.setBlock(ONE, Blocks.STONE);
+        helper.setBlock(ONE.above(), Blocks.OAK_FENCE);
+        Viewer viewer = move(helper, ONE, ONE.above(), new BlockPos(BY, 0, 0));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        // Put there since: it does not go back with the wall
+        ItemFrame frame = frame(helper, ONE.east(BY), new ItemStack(Items.DIAMOND));
+        List<Cell> loose = request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED).order().report().loose();
+        helper.assertTrue(loose.equals(List.of(Content.cell(frame.blockPosition()))), "Loose: " + loose);
+        frame.discard();
+        // An animal would run away
+        LeashFenceKnotEntity knot = LeashFenceKnotEntity.createKnot(helper.getLevel(),
+                helper.absolutePos(ONE.east(BY).above()));
+        loose = request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED).order().report().loose();
+        helper.assertTrue(loose.equals(List.of(Content.cell(knot.getPos()))), "Loose: " + loose);
+        knot.discard();
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void creaturesInTheHouseAreTold(GameTestHelper helper) {
+        Viewer viewer = house(helper);
+        Cow cow = helper.spawn(EntityTypes.COW, new BlockPos(1, 2, 1));
+        int creatures = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().report().creatures();
+        helper.assertTrue(creatures == 1, "Creatures: " + creatures);
+        cow.discard();
+        creatures = request(viewer, Order.Kind.UNDO, Works.Outcome.DONE).order().report().creatures();
+        helper.assertTrue(creatures == 0, "Creatures: " + creatures);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     // --- What waits for its time
 
     /** As somebody who walks out leaves them: they come back up by themselves a second later. */
@@ -316,7 +368,8 @@ public class Stage5GameTest {
             request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
             // Out of a chunk which is too heavy already
             heavy(level, helper.absolutePos(from.above()));
-            request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+            request(viewer, Order.Kind.REDO, Works.Outcome.ASKED);
+            viewer.can(() -> works(viewer).confirm(viewer.player));
             for (BlockPos pos : List.of(from, from.above(), to))
                 level.setBlockAndUpdate(helper.absolutePos(pos), Blocks.AIR.defaultBlockState());
             Viewer.leave(viewer);

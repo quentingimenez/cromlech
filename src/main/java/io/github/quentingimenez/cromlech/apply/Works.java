@@ -7,7 +7,6 @@ import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Space;
-import io.github.quentingimenez.cromlech.core.Spot;
 import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.mixin.EntityStorageAccessor;
 import io.github.quentingimenez.cromlech.mixin.PersistentEntitySectionManagerAccessor;
@@ -26,6 +25,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -43,7 +43,6 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.storage.EntityStorage;
 import net.minecraft.world.level.storage.LevelResource;
-import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -111,8 +110,28 @@ public final class Works {
                 ? Decoration.copied(level, entities, plan.pivot(), project.motion())
                 : Decoration.moved(level, entities, plan.pivot(), project.motion());
         Set<Entity> moved = project.isCopy() ? Set.of() : Set.copyOf(entities);
+        Space space = space(plan, project);
         return new Order(Order.Kind.APPLY, history.nextNumber(), project, plan.projectAfter(), level, plan.changes(),
-                decorations, space(plan, project), Report.of(level, plan.changes(), decorations, moved, List.of()));
+                decorations, space, new Extras(rooms(plan, project)),
+                Report.of(level, plan.changes(), decorations, moved, space, List.of(), List.of()));
+    }
+
+    /** Where nothing is, before and after, and where nobody expects to find something later. */
+    private static Set<Cell> rooms(Plan plan, Project project) {
+        WorldPalette palette = new WorldPalette(plan.level());
+        Set<Cell> rooms = new LinkedHashSet<>();
+        for (Cell cell : plan.selection().cells()) {
+            if (!project.isCopy())
+                rooms.add(cell);
+            rooms.add(project.motion().apply(cell, plan.pivot()));
+        }
+        rooms.removeAll(plan.changes().changes().keySet());
+        rooms.removeIf(cell -> !isOpen(palette, cell));
+        return rooms;
+    }
+
+    private static boolean isOpen(WorldPalette palette, Cell cell) {
+        return palette.isOpen(new Content(palette.level().getBlockState(Content.pos(cell)), null));
     }
 
     private static Space space(Plan plan, Project project) {
@@ -161,8 +180,11 @@ public final class Works {
                 moved.add(entity);
         }
         List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
+        Extras extras = saved.extras() == null ? Extras.NONE : saved.extras();
+        List<Cell> left = extras.rooms().stream().filter(cell -> !isOpen(palette, cell)).toList();
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
-                level, back, decorations, saved.space(), Report.of(level, back, decorations, moved, changedSince));
+                level, back, decorations, saved.space(), extras,
+                Report.of(level, back, decorations, moved, saved.space(), changedSince, left));
     }
 
     private static int version() {
@@ -252,11 +274,8 @@ public final class Works {
     }
 
     private static List<ServerPlayer> inside(Order order) {
-        return order.level().players().stream().filter(player -> {
-            AABB box = player.getBoundingBox();
-            return !player.isSpectator() && order.space().holds(new Spot(box.minX, box.minY, box.minZ),
-                    new Spot(box.maxX, box.maxY, box.maxZ));
-        }).toList();
+        return order.level().players().stream()
+                .filter(player -> !player.isSpectator() && Report.isIn(player, order.space())).toList();
     }
 
     // --- The world
@@ -273,7 +292,7 @@ public final class Works {
         try {
             if (history.open().contains(order.number()))
                 unfinished = history.read(order.number(), server.registryAccess());
-            history.write(new Saved(entry, order.changes(), order.decorations(), order.space()));
+            history.write(new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()));
         } catch (IOException | RuntimeException exception) {
             Cromlech.LOGGER.error("The history cannot be written: nothing was changed", exception);
             throw new Refusal("cannot_save");

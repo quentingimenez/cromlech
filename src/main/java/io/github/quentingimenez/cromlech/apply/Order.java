@@ -22,7 +22,7 @@ import net.minecraft.server.level.ServerLevel;
  *            arrive around somebody and lock them in
  */
 public record Order(Kind kind, int number, Project before, Project after, ServerLevel level, ChangeSet<Content> changes,
-        List<Decoration> decorations, Space space, Report report) {
+        List<Decoration> decorations, Space space, Extras extras, Report report) {
     public enum Kind {
         APPLY,
         UNDO,
