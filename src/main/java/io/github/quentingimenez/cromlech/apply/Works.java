@@ -406,7 +406,7 @@ public final class Works {
                         + 1);
         Entry entry = old == null
                 ? new Entry(order.number(), step, player.getUUID(), player.getPlainTextName(), now, false, version(),
-                        order.before(), order.after(), order.changes().changes().size())
+                        order.before(), order.after(), order.changes().changes().size() + order.extras().rooms().size())
                 : old.flipped(step, now);
         return new Numbered(order,
                 new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()), old, chunks);

@@ -45,6 +45,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -302,6 +303,20 @@ public class StillGameTest {
             helper.assertTrue(other.get().told().contains("cromlech.refusal.not_yours"), "Told: " + other.get().told());
             Viewer.leave(other.get());
         }).thenEnd();
+    }
+
+    /** Few blocks change, but all the rooms are looked at: that is not for one tick either. */
+    @GameTest(maxTicks = 8000)
+    public void anEmptyPlaceIsLargeToo(GameTestHelper helper) {
+        Site site = new Site(helper);
+        site.then(() -> {
+            for (BlockPos pos : BlockPos.betweenClosed(0, 1, 0, SIDE - 1, SIDE - 1, SIDE - 1))
+                if (pos.getX() < SIDE - 1 || pos.getY() < SIDE - 1 || pos.getZ() < SIDE - 1)
+                    site.level.setBlock(site.at(pos), Blocks.AIR.defaultBlockState(),
+                            Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS);
+            site.viewer.edit(Edit.move(BY, false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> site.isMoved(true)).thenRequest(Order.Kind.UNDO)
+                .then(() -> site.isMoved(false)).thenEnd();
     }
 
     /** Whatever happens to the change, the game has to save the world after it. */
