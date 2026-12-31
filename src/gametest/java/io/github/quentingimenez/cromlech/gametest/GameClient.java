@@ -71,4 +71,10 @@ interface GameClient {
 
     /** The key to swap hands. */
     void swapHands();
+
+    /** The key of the inventory, which opens and closes it. */
+    void toggleInventory();
+
+    /** Clicks in a window, that far from the middle of the screen in pixels of the menus. */
+    void clickFromMiddle(double x, double y);
 }

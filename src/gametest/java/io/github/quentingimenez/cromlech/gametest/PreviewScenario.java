@@ -22,8 +22,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.IntStream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
 
@@ -123,6 +125,38 @@ final class PreviewScenario {
         owner.waitTicks(10);
         checkSame("frame put back", this.project().points(), points);
         checkSame("wands after", owner.countWands(), 1);
+        this.openTheInventory();
+    }
+
+    /** In creative mode, the game says what the hotbar holds: here wands, on real items. */
+    private void openTheInventory() {
+        owner.command("item replace entity " + owner.name() + " hotbar.4 with diamond 5");
+        owner.waitTicks(10);
+        List<String> before = this.hotbar();
+        owner.use();
+        owner.waitTicks(10);
+        owner.toggleInventory();
+        owner.waitTicks(10);
+        this.pictures("1_inventory");
+        checkSame("hotbar in the inventory", this.hotbar(), before);
+        // The game of Mojang tells what it holds at once, and has the real items already. Horizon waits for a click
+        if (owner.countWands() > 1) {
+            // The fifth slot of the hotbar
+            owner.clickFromMiddle(0, 52);
+            owner.waitTicks(10);
+            checkSame("hotbar after a click on a wand which is not there", this.hotbar(), before);
+        }
+        checkSame("wands in the inventory", owner.countWands(), 1);
+        owner.toggleInventory();
+        owner.waitTicks(10);
+        checkSame("hotbar after the inventory", this.hotbar(), before);
+        owner.command("item replace entity " + owner.name() + " hotbar.4 with air");
+        owner.waitTicks(10);
+    }
+
+    private List<String> hotbar() {
+        return owner.askServer(server -> IntStream.range(0, Inventory.getSelectionSize())
+                .mapToObj(slot -> owner.player(server).getInventory().getItem(slot).toString()).toList());
     }
 
     /** The light around a corner of the roof, a block of its edge and one of a wall, from two places. */

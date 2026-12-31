@@ -3,6 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashSet;
@@ -20,6 +21,11 @@ class PlacesTest {
             for (int z = 0; z < SIZE; z++)
                 known.add(new Column(x, z).hashCode());
         assertTrue(known.size() > SIZE * SIZE * 0.99, known.size() + " of " + SIZE * SIZE);
+    }
+
+    @Test
+    void theWayBetweenTwoCellsLeadsThere() {
+        assertEquals(new Cell(3, -7, 11), new Cell(5, -2, 4).minus(new Cell(2, 5, -7)));
     }
 
     @Test

@@ -88,14 +88,19 @@ record JavaGameClient(ClientGameTestContext context, TestSingleplayerContext wor
             AbstractWidget button = find(client.gui.screen(), label);
             if (button == null)
                 throw new AssertionError("No button " + label);
-            // The mouse counts in the size of the window, which is not the one of the picture
-            Window window = client.getWindow();
-            return new double[]{
-                    (button.getX() + button.getWidth() / 2.0) * window.getScreenWidth() / window.getGuiScaledWidth(),
-                    (button.getY() + button.getHeight() / 2.0) * window.getScreenHeight()
-                            / window.getGuiScaledHeight()};
+            return new double[]{button.getX() + button.getWidth() / 2.0, button.getY() + button.getHeight() / 2.0};
         });
-        context.getInput().setCursorPos(middle[0], middle[1]);
+        this.click(middle[0], middle[1]);
+    }
+
+    private void click(double x, double y) {
+        // The mouse counts in the size of the window, which is not the one of the picture
+        double[] place = context.computeOnClient(client -> {
+            Window window = client.getWindow();
+            return new double[]{x * window.getScreenWidth() / window.getGuiScaledWidth(),
+                    y * window.getScreenHeight() / window.getGuiScaledHeight()};
+        });
+        context.getInput().setCursorPos(place[0], place[1]);
         // The game only knows where the mouse is a little later
         context.waitTicks(5);
         context.getInput().pressMouse(LEFT_BUTTON);
@@ -122,5 +127,17 @@ record JavaGameClient(ClientGameTestContext context, TestSingleplayerContext wor
     @Override
     public void swapHands() {
         context.getInput().pressKey(options -> options.keySwapOffhand);
+    }
+
+    @Override
+    public void toggleInventory() {
+        context.getInput().pressKey(options -> options.keyInventory);
+    }
+
+    @Override
+    public void clickFromMiddle(double x, double y) {
+        int[] size = context.computeOnClient(client -> new int[]{client.getWindow().getGuiScaledWidth(),
+                client.getWindow().getGuiScaledHeight()});
+        this.click(size[0] / 2.0 + x, size[1] / 2.0 + y);
     }
 }
