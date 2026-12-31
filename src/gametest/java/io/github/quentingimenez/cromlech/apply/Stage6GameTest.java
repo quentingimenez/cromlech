@@ -5,9 +5,11 @@ package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
+import io.github.quentingimenez.cromlech.mixin.ChunkMapAccessor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Mark;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.List;
@@ -18,6 +20,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
@@ -311,6 +314,20 @@ public class Stage6GameTest {
     /** The game writes a chunk a little after it let it go: this is no crash, and nobody has to wait for it. */
     @GameTest(environment = APART, maxTicks = 1000000)
     public void aChunkWhichLeavesIsNotCut(GameTestHelper helper) {
+        leaveUnwritten(helper, 0);
+    }
+
+    /** A server which cannot keep up writes it much later: every change would be refused meanwhile. */
+    @GameTest(environment = APART, maxTicks = 1000000)
+    public void aChunkWhichLeavesSlowlyIsNotCut(GameTestHelper helper) {
+        leaveUnwritten(helper, 2);
+    }
+
+    /**
+     * @param looks
+     *            how many times the disk is read while the game still has to write the chunk
+     */
+    private static void leaveUnwritten(GameTestHelper helper, int looks) {
         BlockPos from = Stage5GameTest.apart();
         ServerLevel level = helper.getLevel();
         BlockPos at = helper.absolutePos(from);
@@ -333,8 +350,17 @@ public class Stage6GameTest {
                     level.setChunkForced(chunk.x() + x, chunk.z() + z, false);
         });
         SimpleRegionStorage disk = level.getChunkSource().chunkMap;
+        Long2ObjectMap<ChunkHolder> toWrite = ((ChunkMapAccessor) level.getChunkSource().chunkMap).getPendingUnloads();
         boolean[] wasMissing = {false};
-        helper.onEachTick(() -> helper.assertTrue(own[0] == null || own[0].cut.isEmpty(), "Taken for a crash"));
+        boolean[] wasRead = {false};
+        int[] left = {looks};
+        helper.onEachTick(() -> {
+            boolean isCut = own[0] != null && !own[0].cut.isEmpty();
+            // The server would wait for it before it stops
+            if (isCut)
+                toWrite.remove(chunk.pack());
+            helper.assertFalse(isCut, "Taken for a crash");
+        });
         helper.succeedWhen(() -> {
             helper.assertTrue(number[0] != 0 && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null,
                     "Still there");
@@ -346,8 +372,18 @@ public class Stage6GameTest {
                 CompoundTag old = saved.copy();
                 old.remove(AttachmentTarget.NBT_ATTACHMENT_KEY);
                 disk.write(chunk, () -> old).join();
+                if (looks > 0)
+                    toWrite.put(chunk.pack(), null);
             }
             own[0].tick();
+            if (left[0] > 0) {
+                // Looked for, not found, and to be looked for again
+                boolean isBack = own[0].unsaved.containsKey(number[0]);
+                if (isBack && wasRead[0] && --left[0] == 0)
+                    toWrite.remove(chunk.pack());
+                wasRead[0] = !isBack;
+            }
+            helper.assertTrue(left[0] == 0, "Still to write");
             if (!wasMissing[0] && !own[0].leaving.isEmpty()) {
                 wasMissing[0] = true;
                 disk.write(chunk, () -> written[0]).join();
