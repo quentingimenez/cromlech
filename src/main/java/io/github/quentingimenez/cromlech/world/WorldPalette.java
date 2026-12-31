@@ -276,8 +276,9 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         BlockState state = block.state();
         for (BooleanProperty shown : SHOWN_ITEMS)
             state = state.trySetValue(shown, data.state().getValueOrElse(shown, false));
+        // A lamp or a torch comes back as it was: it has nothing which would tell it otherwise
         for (BooleanProperty shown : SHOWN_WORK)
-            if (data.state().hasProperty(shown))
+            if (data.state().hasProperty(shown) && this.isContainer(data))
                 state = state.trySetValue(shown, data.state().getValue(shown));
         return new Content(state, data.data());
     }

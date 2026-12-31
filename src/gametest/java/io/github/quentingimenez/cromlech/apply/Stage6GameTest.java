@@ -9,6 +9,7 @@ import io.github.quentingimenez.cromlech.world.Content;
 import java.util.List;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.Container;
@@ -23,7 +24,10 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeverBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.AttachFace;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -233,5 +237,52 @@ public class Stage6GameTest {
                 "In the boat: " + now.getPassengers() + ", the pig is in " + pig.getVehicle());
         helper.assertTrue(now.blockPosition().equals(helper.absolutePos(new BlockPos(6, 2, 2))), "The boat moved");
         leave(viewer);
+    }
+
+    // --- What comes back
+
+    private static void pull(GameTestHelper helper, BlockPos lever) {
+        BlockPos pos = helper.absolutePos(lever);
+        ((LeverBlock) Blocks.LEVER).pull(helper.getLevel().getBlockState(pos), helper.getLevel(), pos, null);
+    }
+
+    private static BlockState lever(AttachFace face, Direction facing) {
+        return Blocks.LEVER.defaultBlockState().setValue(BlockStateProperties.ATTACH_FACE, face)
+                .setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
+    }
+
+    /** Off since, and its lever comes back on: a lamp would stay off, and a torch too. */
+    @GameTest(environment = APART, maxTicks = 100)
+    public void whatShinesComesBackAsItWas(GameTestHelper helper) {
+        floor(helper);
+        BlockPos lampLever = new BlockPos(1, 2, 1);
+        BlockPos lamp = new BlockPos(2, 2, 1);
+        BlockPos torchLever = new BlockPos(1, 2, 3);
+        BlockPos torch = new BlockPos(2, 3, 3);
+        put(helper, lampLever, lever(AttachFace.FLOOR, Direction.NORTH));
+        put(helper, lamp, Blocks.REDSTONE_LAMP.defaultBlockState());
+        put(helper, lamp.above(), Blocks.CANDLE.defaultBlockState());
+        put(helper, torch.below(), Blocks.STONE.defaultBlockState());
+        put(helper, torchLever, lever(AttachFace.WALL, Direction.WEST));
+        put(helper, torch, Blocks.REDSTONE_TORCH.defaultBlockState());
+        pull(helper, lampLever);
+        List<BlockPos> all = List.of(lampLever, lamp, lamp.above(), torchLever, torch);
+        List<BlockState> before = all.stream().map(helper::getBlockState).toList();
+        helper.assertTrue(helper.getBlockState(lamp).getValue(BlockStateProperties.LIT), "The lamp is off");
+        Viewer viewer = choose(helper, Edit.move(BY, false));
+        carryOut(viewer, Order.Kind.APPLY);
+        pull(helper, lampLever.offset(BY));
+        pull(helper, torchLever.offset(BY));
+        helper.runAfterDelay(10, () -> {
+            for (BlockPos pos : List.of(lamp, torch))
+                helper.assertFalse(helper.getBlockState(pos.offset(BY)).getValue(BlockStateProperties.LIT),
+                        "Still on: " + pos);
+            carryOut(viewer, Order.Kind.UNDO);
+        });
+        helper.runAfterDelay(30, () -> {
+            List<BlockState> now = all.stream().map(helper::getBlockState).toList();
+            helper.assertTrue(now.equals(before), now + " and not " + before);
+            leave(viewer);
+        });
     }
 }
