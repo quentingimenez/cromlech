@@ -1,5 +1,5 @@
 plugins {
-	id 'net.fabricmc.fabric-loom' version '1.19-SNAPSHOT'
+	id 'net.fabricmc.fabric-loom' version '1.19.7'
 	id 'com.diffplug.spotless' version '8.12.0'
 	id 'info.solidsoft.pitest' version '1.19.0'
 }
