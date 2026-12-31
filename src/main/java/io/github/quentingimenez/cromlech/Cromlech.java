@@ -7,6 +7,7 @@ import io.github.quentingimenez.cromlech.command.CromlechCommand;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.tool.Carrying;
 import io.github.quentingimenez.cromlech.tool.Wand;
+import io.github.quentingimenez.cromlech.world.Mark;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityLevelChangeEvents;
@@ -26,6 +27,7 @@ public class Cromlech implements ModInitializer {
     @Override
     public void onInitialize() {
         Wand.initialize();
+        Mark.initialize();
         CommandRegistrationCallback.EVENT
                 .register((dispatcher, registryAccess, environment) -> CromlechCommand.register(dispatcher));
         ServerPlayerEvents.JOIN.register(player -> Workshop.of(player.level().getServer()).arrive(player));
@@ -37,7 +39,8 @@ public class Cromlech implements ModInitializer {
                 .register((old, player, isAlive) -> Workshop.of(player.level().getServer()).arrive(player));
         ServerEntityLevelChangeEvents.AFTER_PLAYER_CHANGE_LEVEL
                 .register((player, from, to) -> Workshop.of(to.getServer()).arrive(player));
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> Workshop.of(server).works().close());
+        // Before the game saves everything a last time: afterwards nothing can be read any more
+        ServerLifecycleEvents.SERVER_STOPPING.register(server -> Workshop.of(server).works().close());
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             server.getPlayerList().getPlayers().forEach(Carrying::tick);
             Workshop.of(server).works().tick();

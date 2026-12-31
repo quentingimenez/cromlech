@@ -42,6 +42,10 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
 
     /** Where something changes. A painting may be in the chunk next to its wall. */
     Set<ChunkPos> chunks() {
+        return chunks(changes, decorations);
+    }
+
+    static Set<ChunkPos> chunks(ChangeSet<Content> changes, List<Decoration> decorations) {
         Set<ChunkPos> chunks = new HashSet<>();
         changes.changes().keySet().forEach(cell -> chunks.add(new ChunkPos(cell.x() >> 4, cell.z() >> 4)));
         decorations.forEach(decoration -> chunks.addAll(decoration.chunks()));

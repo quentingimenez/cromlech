@@ -16,8 +16,10 @@ import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Selection;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ProjectStore;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
+import io.github.quentingimenez.cromlech.world.Mark;
 import io.github.quentingimenez.cromlech.world.Pending;
 import io.github.quentingimenez.cromlech.world.WorldPalette;
 import java.io.IOException;
@@ -25,20 +27,27 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.ChatFormatting;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -63,7 +72,35 @@ public final class Works {
     public record Answer(Outcome outcome, Order order) {
     }
 
+    /** What the disk must have before an entry is closed. */
+    private record Done(Entry entry, ServerLevel level, Set<ChunkPos> chunks, Set<UUID> decorations) {
+        static Done of(Saved saved, ServerLevel level) {
+            Set<UUID> decorations = new HashSet<>();
+            saved.decorations().forEach(decoration -> decorations.add(decoration.id()));
+            if (saved.extras() != null)
+                decorations.addAll(saved.extras().gone());
+            return new Done(saved.entry(), level, saved.chunks(), decorations);
+        }
+    }
+
+    private record Saving(Done done, CompletableFuture<Missing> end) {
+    }
+
+    /** What the disk does not have: the chunks of the blocks and those of the entities are not in the same files. */
+    private record Missing(Set<ChunkPos> blocks, Set<ChunkPos> entities, AtomicBoolean project) {
+        Missing() {
+            this(ConcurrentHashMap.newKeySet(), ConcurrentHashMap.newKeySet(), new AtomicBoolean());
+        }
+
+        boolean isNothing() {
+            return blocks.isEmpty() && entities.isEmpty() && !project.get();
+        }
+    }
+
     private static final int TICKS_PER_SECOND = 20;
+    /** The game does not save a chunk twice in ten seconds. */
+    private static final long MILLIS_BEFORE_ANOTHER_TRY = 10_000;
+    private static final int MOST_TRIES_TO_STOP = 3;
     /** The game shows such a message for three seconds. */
     private static final int TICKS_BETWEEN_REMINDERS = 40;
     private static final int RADIUS_WITH_ENTITIES = 2;
@@ -74,8 +111,9 @@ public final class Works {
     private final Map<UUID, Order> asked = new HashMap<>();
     private final Map<UUID, Order> waiting = new HashMap<>();
     /** Done, but the disk does not have it yet. */
-    private final Set<Integer> unsaved = new HashSet<>();
-    private final Map<Integer, CompletableFuture<Void>> saving = new HashMap<>();
+    private final Map<Integer, Done> unsaved = new HashMap<>();
+    private final Map<Integer, Saving> saving = new HashMap<>();
+    private long nextSave = 0;
     /** Cut by a crash, in the order they were done. */
     final List<Saved> cut = new ArrayList<>();
 
@@ -111,6 +149,7 @@ public final class Works {
                 ? Decoration.copied(level, entities, plan.pivot(), project.motion())
                 : Decoration.moved(level, entities, plan.pivot(), project.motion());
         Set<Entity> moved = project.isCopy() ? Set.of() : Set.copyOf(entities);
+        checkEntities(level, plan.changes(), decorations);
         Space space = space(plan, project);
         return new Order(Order.Kind.APPLY, history.nextNumber(), project, plan.projectAfter(), level, plan.changes(),
                 decorations, space, extras(plan, project),
@@ -124,7 +163,7 @@ public final class Works {
             Cell to = project.motion().apply(cell, plan.pivot());
             return changed.contains(to) ? to : null;
         });
-        return new Extras(rooms(plan, project), Pending.of(plan.level(), changed), after);
+        return new Extras(rooms(plan, project), Pending.of(plan.level(), changed), after, List.of());
     }
 
     /** Where nothing is, before and after, and where nobody expects to find something later. */
@@ -180,10 +219,19 @@ public final class Works {
             Cromlech.LOGGER.error("Entry {} of the history cannot be read", entry.number(), exception);
             throw new Refusal("cannot_read");
         }
-        Selection.checkChunks(saved.chunks(), level);
+        checkEntities(level, saved.changes(), saved.decorations());
         WorldPalette palette = new WorldPalette(level);
         ChangeSet<Content> back = saved.changes().undone(palette, cell -> Content.read(level, Content.pos(cell)));
-        List<Decoration> decorations = saved.decorations().stream().map(Decoration::undone).toList();
+        // As they are now, and not as they were: the file is what a crash leaves
+        List<Decoration> decorations = new ArrayList<>();
+        List<UUID> gone = new ArrayList<>();
+        for (Decoration decoration : saved.decorations()) {
+            Decoration there = decoration.undone().now(level);
+            if (there == null)
+                gone.add(decoration.id());
+            else
+                decorations.add(there);
+        }
         Set<Entity> moved = new HashSet<>();
         for (Decoration decoration : decorations) {
             Entity entity = level.getEntity(decoration.id());
@@ -192,11 +240,21 @@ public final class Works {
         }
         List<Cell> changedSince = saved.changes().changedSince(palette, cell -> Content.read(level, Content.pos(cell)));
         Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
-        Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()), old.before());
+        Extras extras = new Extras(old.rooms(), Pending.of(level, back.changes().keySet()), old.before(), gone);
         List<Cell> left = extras.rooms().stream().filter(cell -> !isOpen(palette, cell)).toList();
         return new Order(isUndone ? Order.Kind.REDO : Order.Kind.UNDO, entry.number(), entry.before(), entry.after(),
                 level, back, decorations, saved.space(), extras,
                 Report.of(level, back, decorations, moved, saved.space(), changedSince, left));
+    }
+
+    /** The game reads them a little after the blocks: until then a frame seems to be gone. */
+    private static void checkEntities(ServerLevel level, ChangeSet<Content> changes, List<Decoration> decorations)
+            throws Refusal {
+        Set<ChunkPos> chunks = Saved.chunks(changes, decorations);
+        Selection.checkChunks(chunks, level);
+        for (ChunkPos chunk : chunks)
+            if (!level.areEntitiesLoaded(chunk.pack()))
+                throw new Refusal("not_loaded");
     }
 
     private static int version() {
@@ -295,16 +353,22 @@ public final class Works {
     void carryOut(ServerPlayer player, Order order) throws Refusal {
         Entry old = history.get(order.number());
         long now = System.currentTimeMillis();
+        Set<ChunkPos> chunks = Saved.chunks(order.changes(), order.decorations());
+        // The history may be older than the world: after a backup, or when somebody deleted it
+        int step = Math.max(history.nextStep(),
+                chunks.stream().mapToInt(chunk -> Mark.of(order.level().getChunk(chunk.x(), chunk.z()))).max().orElse(0)
+                        + 1);
         Entry entry = old == null
-                ? new Entry(order.number(), history.nextStep(), player.getUUID(), player.getPlainTextName(), now, false,
-                        version(), order.before(), order.after())
-                : old.flipped(history.nextStep(), now);
+                ? new Entry(order.number(), step, player.getUUID(), player.getPlainTextName(), now, false, version(),
+                        order.before(), order.after())
+                : old.flipped(step, now);
+        Saved saved = new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras());
         // The disk may still need what this file tells: it comes back if the change fails
         Saved unfinished = null;
         try {
             if (history.open().contains(order.number()))
                 unfinished = history.read(order.number(), server.registryAccess());
-            history.write(new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()));
+            history.write(saved);
         } catch (IOException | RuntimeException exception) {
             Cromlech.LOGGER.error("The history cannot be written: nothing was changed", exception);
             throw new Refusal("cannot_save");
@@ -318,7 +382,8 @@ public final class Works {
             }
             order.changes().changes().forEach((cell, change) -> change.after().write(order.level(), Content.pos(cell)));
             order.extras().after().put(order.level(), order.changes().changes().keySet());
-            taken.forEach(decoration -> decoration.put(order.level()));
+            taken.forEach(decoration -> decoration.put(order.level(), step));
+            chunks.forEach(chunk -> Mark.set(order.level().getChunk(chunk.x(), chunk.z()), step));
         } catch (RuntimeException failure) {
             Cromlech.LOGGER.error("The change failed: everything is put back", failure);
             this.putBack(order, taken);
@@ -326,7 +391,7 @@ public final class Works {
             throw new Refusal("failed");
         }
         this.closeMenus(order.level());
-        unsaved.add(order.number());
+        unsaved.put(order.number(), Done.of(saved, order.level()));
         this.follow(entry);
     }
 
@@ -374,15 +439,14 @@ public final class Works {
             this.finishCut();
         for (Map.Entry<UUID, Order> one : List.copyOf(waiting.entrySet()))
             this.tryAgain(one.getKey(), one.getValue());
-        if (!unsaved.isEmpty() && server.getTickCount() % TICKS_PER_SECOND == 0)
-            this.save();
-        for (Iterator<Map.Entry<Integer, CompletableFuture<Void>>> ends = saving.entrySet().iterator(); ends
-                .hasNext();) {
-            Map.Entry<Integer, CompletableFuture<Void>> end = ends.next();
-            if (!end.getValue().isDone())
+        if (!unsaved.isEmpty() && server.getTickCount() % TICKS_PER_SECOND == 0 && Util.getMillis() >= nextSave
+                && !isSavingOff())
+            this.save(false);
+        for (Map.Entry<Integer, Saving> one : List.copyOf(saving.entrySet())) {
+            if (!one.getValue().end().isDone())
                 continue;
-            ends.remove();
-            this.close(end.getKey(), end.getValue());
+            saving.remove(one.getKey());
+            this.close(one.getKey(), one.getValue());
         }
     }
 
@@ -412,51 +476,139 @@ public final class Works {
         }
     }
 
-    /** Has the game write everything, then waits for the disk without stopping the server. */
-    private void save() {
-        // A backup may have stopped the saves for a while
+    /** A backup may have stopped the saves for a while. */
+    private boolean isSavingOff() {
         for (ServerLevel level : server.getAllLevels())
             if (level.noSave())
-                return;
-        List<CompletableFuture<Void>> writes = new ArrayList<>();
+                return true;
+        return false;
+    }
+
+    /** Has the game write everything, then reads it again, without stopping the server. */
+    private void save(boolean isStopping) {
+        List<CompletableFuture<?>> writes = new ArrayList<>();
         for (ServerLevel level : server.getAllLevels()) {
-            level.save(null, false, false);
+            level.save(null, isStopping, false);
             writes.add(level.getChunkSource().chunkMap.synchronize(true));
-            if (((PersistentEntitySectionManagerAccessor) level.getEntityManager())
-                    .getPermanentStorage() instanceof EntityStorage entities)
-                writes.add(((EntityStorageAccessor) entities).getSimpleRegionStorage().synchronize(true));
+            EntityStorageAccessor entities = entities(level);
+            if (entities != null)
+                writes.add(entities.getSimpleRegionStorage().synchronize(true));
         }
+        writes.add(server.getDataStorage().scheduleSave());
         CompletableFuture<Void> all = CompletableFuture.allOf(writes.toArray(CompletableFuture[]::new));
-        unsaved.forEach(number -> saving.put(number, all));
+        unsaved.forEach((number, done) -> saving.put(number, new Saving(done, this.missing(done, all))));
         unsaved.clear();
     }
 
-    private void close(int number, CompletableFuture<Void> end) {
-        // Undone meanwhile: the file is about that now
-        if (unsaved.contains(number))
-            return;
-        if (end.isCompletedExceptionally()) {
-            Cromlech.LOGGER.warn("The world could not be saved: trying again");
-            unsaved.add(number);
-            return;
-        }
-        try {
-            history.close(number);
-        } catch (IOException exception) {
-            Cromlech.LOGGER.error("Entry {} of the history cannot be closed", number, exception);
-        }
+    private static @Nullable EntityStorageAccessor entities(ServerLevel level) {
+        return ((PersistentEntitySectionManagerAccessor) level.getEntityManager())
+                .getPermanentStorage() instanceof EntityStorage entities ? (EntityStorageAccessor) entities : null;
     }
 
-    /** The server stopped as it should: it saved everything. */
-    public void close() {
-        Set<Integer> done = new HashSet<>(unsaved);
-        done.addAll(saving.keySet());
-        for (int number : done) {
-            try {
+    /** The game skips a chunk or fails to write it without telling: only the disk knows what it has. */
+    private CompletableFuture<Missing> missing(Done done, CompletableFuture<Void> written) {
+        int step = done.entry().step();
+        String name = done.entry().before().name();
+        Tag project = ProjectStore.of(server).written(name);
+        Map<ChunkPos, Set<UUID>> there = new HashMap<>();
+        if (!done.decorations().isEmpty())
+            done.chunks().forEach(chunk -> there.put(chunk, new HashSet<>()));
+        for (UUID id : done.decorations()) {
+            Entity entity = done.level().getEntity(id);
+            if (entity != null)
+                there.computeIfAbsent(entity.chunkPosition(), any -> new HashSet<>()).add(id);
+        }
+        EntityStorageAccessor entities = entities(done.level());
+        return written.thenCompose(any -> {
+            Missing missing = new Missing();
+            List<CompletableFuture<?>> reads = new ArrayList<>();
+            for (ChunkPos chunk : done.chunks())
+                reads.add(done.level().getChunkSource().chunkMap.read(chunk).thenAccept(saved -> {
+                    if (saved.isEmpty() || Mark.in(saved.get()) < step)
+                        missing.blocks().add(chunk);
+                }));
+            if (entities != null)
+                there.forEach(
+                        (chunk, wanted) -> reads.add(entities.getSimpleRegionStorage().read(chunk).thenAccept(saved -> {
+                            if (!isSaved(saved, wanted, done.decorations(), step))
+                                missing.entities().add(chunk);
+                        })));
+            reads.add(CompletableFuture.runAsync(
+                    () -> missing.project().set(!ProjectStore.isOnDisk(server, name, project)), Util.ioPool()));
+            return CompletableFuture.allOf(reads.toArray(CompletableFuture[]::new)).thenApply(end -> missing);
+        });
+    }
+
+    /** Whether a chunk has the decorations which are there, and none as it was before. */
+    private static boolean isSaved(Optional<CompoundTag> saved, Set<UUID> wanted, Set<UUID> all, int step) {
+        Set<UUID> found = new HashSet<>();
+        for (CompoundTag entity : saved.map(chunk -> chunk.getListOrEmpty("Entities").compoundStream().toList())
+                .orElse(List.of())) {
+            UUID id = entity.read(Entity.TAG_UUID, UUIDUtil.CODEC).orElse(null);
+            if (!all.contains(id))
+                continue;
+            if (Mark.in(entity) < step)
+                return false;
+            found.add(id);
+        }
+        return found.containsAll(wanted);
+    }
+
+    private void close(int number, Saving saved) {
+        // Undone meanwhile: the file is about that now
+        if (unsaved.containsKey(number))
+            return;
+        try {
+            Missing missing = saved.end().join();
+            if (missing.isNothing()) {
                 history.close(number);
-            } catch (IOException exception) {
-                Cromlech.LOGGER.error("Entry {} of the history cannot be closed", number, exception);
+                return;
             }
+            if (!this.repair(saved.done(), missing))
+                return;
+        } catch (CompletionException | IOException exception) {
+            Cromlech.LOGGER.warn("Entry {} of the history cannot be closed: trying again", number, exception);
+        }
+        unsaved.put(number, saved.done());
+        nextSave = Util.getMillis() + MILLIS_BEFORE_ANOTHER_TRY;
+    }
+
+    /** Has the game write these places again. Whether it still has them as they are: otherwise they are finished. */
+    private boolean repair(Done done, Missing missing) throws IOException {
+        if (missing.project().get())
+            ProjectStore.of(server).setDirty();
+        EntityStorageAccessor entities = entities(done.level());
+        if (entities != null)
+            missing.entities().forEach(chunk -> entities.getEmptyChunks().remove(chunk.pack()));
+        boolean isThere = true;
+        for (ChunkPos chunk : missing.blocks()) {
+            LevelChunk there = done.level().getChunkSource().getChunkNow(chunk.x(), chunk.z());
+            if (there != null && Mark.of(there) >= done.entry().step())
+                there.markUnsaved();
+            else
+                isThere = false;
+        }
+        if (isThere)
+            return true;
+        // It went away without being written, and came back as it was. Decorations may have been taken since
+        Saved saved = history.read(done.entry().number(), server.registryAccess());
+        cut.add(new Saved(saved.entry(), saved.changes(), List.of(), saved.space(), saved.extras()));
+        return false;
+    }
+
+    /** The server stops: what the disk has is closed, and the rest is finished at the next start. */
+    public void close() {
+        saving.forEach((number, one) -> unsaved.putIfAbsent(number, one.done()));
+        saving.clear();
+        try {
+            for (int i = 0; i < MOST_TRIES_TO_STOP && !unsaved.isEmpty(); i++) {
+                this.save(true);
+                Map<Integer, Saving> all = Map.copyOf(saving);
+                saving.clear();
+                all.forEach(this::close);
+            }
+        } catch (RuntimeException failure) {
+            Cromlech.LOGGER.error("The history cannot be closed: it is finished at the next start", failure);
         }
     }
 
@@ -478,22 +630,45 @@ public final class Works {
         }
         if (!isLoaded)
             return;
-        WorldPalette palette = new WorldPalette(level);
-        int written = 0;
-        for (Map.Entry<Cell, ChangeSet.Change<Content>> one : saved.changes().changes().entrySet()) {
-            ChangeSet.Change<Content> change = one.getValue();
-            Content now = Content.read(level, Content.pos(one.getKey()));
-            // The disk had this one. When both look the same, only what they hold could tell
-            if (palette.matches(now, change.after()) && !palette.matches(change.before(), change.after()))
-                continue;
-            change.after().write(level, Content.pos(one.getKey()));
-            written++;
-        }
-        saved.decorations().forEach(decoration -> decoration.recover(level));
+        int written = finish(level, saved);
         Cromlech.LOGGER.info("Entry {} of the history was cut by a crash: finished, {} blocks written",
                 saved.entry().number(), written);
         cut.removeFirst();
-        unsaved.add(saved.entry().number());
+        unsaved.put(saved.entry().number(), Done.of(saved, level));
         this.follow(saved.entry());
+    }
+
+    /** Writes what the disk did not have, and nothing else: somebody may have taken an item from the rest since. */
+    private static int finish(ServerLevel level, Saved saved) {
+        int step = saved.entry().step();
+        boolean isMarked = saved.extras() != null;
+        WorldPalette palette = new WorldPalette(level);
+        Set<Cell> written = new HashSet<>();
+        for (Map.Entry<Cell, ChangeSet.Change<Content>> one : saved.changes().changes().entrySet()) {
+            Cell cell = one.getKey();
+            ChangeSet.Change<Content> change = one.getValue();
+            // The first versions left no mark. When both look the same, only what they hold could tell
+            if (isMarked
+                    ? Mark.of(level.getChunk(cell.x() >> 4, cell.z() >> 4)) >= step
+                    : palette.matches(Content.read(level, Content.pos(cell)), change.after())
+                            && !palette.matches(change.before(), change.after()))
+                continue;
+            change.after().write(level, Content.pos(cell));
+            written.add(cell);
+        }
+        if (isMarked) {
+            saved.extras().after().to(cell -> written.contains(cell) ? cell : null).put(level, written);
+            for (UUID id : saved.extras().gone()) {
+                Entity entity = level.getEntity(id);
+                if (entity != null && Mark.of(entity) < step)
+                    entity.discard();
+            }
+        }
+        saved.decorations().forEach(decoration -> decoration.recover(level, step, isMarked));
+        for (ChunkPos chunk : saved.chunks()) {
+            LevelChunk there = level.getChunk(chunk.x(), chunk.z());
+            Mark.set(there, Math.max(step, Mark.of(there)));
+        }
+        return written.size();
     }
 }

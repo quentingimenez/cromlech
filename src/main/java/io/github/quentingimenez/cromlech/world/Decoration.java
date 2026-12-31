@@ -204,45 +204,61 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         return new Decoration(id, data, after, before);
     }
 
-    /** Takes it out of the world and gives it as it is now, or nothing when it is gone. A copy only starts to be. */
-    public @Nullable Decoration take(ServerLevel level) {
+    /** As it is now, or nothing when it is gone: a frame may be empty since. A copy only starts to be. */
+    public @Nullable Decoration now(ServerLevel level) {
         if (before.isEmpty())
             return this;
         Entity entity = level.getEntity(id);
         CompoundTag now = entity == null ? null : save(entity);
-        if (now == null)
-            return null;
-        entity.discard();
-        return new Decoration(id, now, before, after);
+        return now == null ? null : new Decoration(id, now, before, after);
+    }
+
+    /** Takes it out of the world and gives it as it is now, or nothing when it is gone. A copy only starts to be. */
+    public @Nullable Decoration take(ServerLevel level) {
+        Decoration now = this.now(level);
+        Entity entity = before.isEmpty() ? null : level.getEntity(id);
+        if (entity != null && now != null)
+            entity.discard();
+        return now;
     }
 
     /** Puts it where it goes. */
-    public void put(ServerLevel level) {
-        this.add(level, after);
+    public void put(ServerLevel level, int step) {
+        this.add(level, after, step);
     }
 
     /** Puts it where it was. */
     public void putBack(ServerLevel level) {
-        this.add(level, before);
+        this.add(level, before, 0);
     }
 
-    private void add(ServerLevel level, CompoundTag place) {
+    private void add(ServerLevel level, CompoundTag place, int step) {
         if (place.isEmpty())
             return;
         Entity entity = create(level, data.copy().merge(place));
-        if (entity != null)
-            level.addFreshEntity(entity);
+        if (entity == null)
+            return;
+        if (step > 0)
+            Mark.set(entity, step);
+        level.addFreshEntity(entity);
     }
 
-    /** After a crash: puts it where it goes, unless it is there already. */
-    public void recover(ServerLevel level) {
+    /**
+     * After a crash: puts it where it goes, unless the disk had it.
+     *
+     * @param isMarked
+     *            the first versions only knew it from its place
+     */
+    public void recover(ServerLevel level, int step, boolean isMarked) {
         Entity entity = level.getEntity(id);
         if (entity != null) {
             CompoundTag now = save(entity);
-            if (now != null && place(now).equals(after))
+            if (isMarked ? Mark.of(entity) >= step : now != null && place(now).equals(after)) {
+                Mark.set(entity, Math.max(step, Mark.of(entity)));
                 return;
+            }
             entity.discard();
         }
-        this.put(level);
+        this.put(level, step);
     }
 }

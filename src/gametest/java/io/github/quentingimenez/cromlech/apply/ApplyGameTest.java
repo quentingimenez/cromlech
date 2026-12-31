@@ -788,6 +788,14 @@ public class ApplyGameTest {
             BlockPos at = viewer.helper.absolutePos(pos);
             changes.get(Content.cell(at)).before().write(viewer.level(), at);
         }
+        // Blocks are never saved one by one: only the first versions, which left no marks, had to guess
+        Saved whole = read(viewer, done.order().number());
+        try {
+            works(viewer).history()
+                    .write(new Saved(whole.entry(), whole.changes(), whole.decorations(), whole.space(), null));
+        } catch (IOException exception) {
+            throw new UncheckedIOException(exception);
+        }
         Works again = new Works(viewer.workshop(), viewer.level().getServer());
         // Those of the other tests are not cut
         again.cut.removeIf(saved -> saved.entry().number() != done.order().number());
