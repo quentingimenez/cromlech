@@ -33,16 +33,28 @@ dependencies {
 	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
 }
 
+// Each kind of test can play nothing without a word: a missing engine, a class nobody registered
+def written = { folder, annotation ->
+	fileTree(folder).matching { include "**/*.java" }.files.sum { (it.text =~ /@${annotation}\b/).count }
+}
+def checkPlayed = { kind, played, expected ->
+	if (played != expected)
+		throw new GradleException("${played} ${kind} played out of ${expected}")
+}
+
 test {
 	useJUnitPlatform()
 
-	def written = fileTree("src/test/java").files.sum { it.text.count("@Property") }
-	def played = new java.util.concurrent.atomic.AtomicInteger()
+	def tests = new java.util.concurrent.atomic.AtomicInteger()
+	def properties = new java.util.concurrent.atomic.AtomicInteger()
 	// JUnit ends the name of its tests with (), jqwik does not
-	afterTest { descriptor, result -> if (!descriptor.name.endsWith("()")) played.incrementAndGet() }
+	afterTest { descriptor, result ->
+		if (result.resultType != TestResult.ResultType.SKIPPED)
+			(descriptor.name.endsWith("()") ? tests : properties).incrementAndGet()
+	}
 	doLast {
-		if (played.get() != written)
-			throw new GradleException("${played.get()} properties played out of ${written}")
+		checkPlayed("tests", tests.get(), written("src/test/java", "Test"))
+		checkPlayed("properties", properties.get(), written("src/test/java", "Property"))
 	}
 }
 
@@ -91,6 +103,21 @@ fabricApi {
 		modId = "cromlech-gametest"
 		eula = true
 		enableClientGameTests = true
+	}
+}
+
+def gameTestReport = file("build/reports/gametest.xml")
+loom.runs.named("gameTest") { property "fabric-api.gametest.report-file", gameTestReport.path }
+tasks.named("runGameTest") {
+	doFirst {
+		gameTestReport.delete()
+		gameTestReport.parentFile.mkdirs()
+	}
+	doLast {
+		// The game adds one of its own
+		def played = new groovy.xml.XmlSlurper().parse(gameTestReport).testsuite.testcase
+				.findAll { !it.@name.text().startsWith("minecraft:") }
+		checkPlayed("game tests", played.size(), written("src/gametest/java", "GameTest"))
 	}
 }
 
