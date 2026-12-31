@@ -95,6 +95,8 @@ jar {
 	from("LICENSE") {
 		rename { "${it}_${project.archives_base_name}"}
 	}
+	// Of the libraries it holds
+	from("licenses") { into "META-INF/licenses" }
 }
 
 fabricApi {
