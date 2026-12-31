@@ -4,17 +4,23 @@
 package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.apply.LargeGameTest.Site;
+import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Frozen;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
@@ -24,6 +30,7 @@ import net.minecraft.world.phys.Vec3;
 
 /** Around the place where a large change is under way, and what players do there meanwhile. */
 public class StillGameTest {
+    private static final int SIDE = LargeGameTest.SIDE;
     private static final BlockPos BY = LargeGameTest.BY;
 
     /** The last block to the west which nobody may change: the next one is only still. */
@@ -112,6 +119,71 @@ public class StillGameTest {
                     "The lamp was never told");
             helper.assertTrue(lit.size() == 1 && site.level.getBlockState(site.at(tnt)).isAir(),
                     "Lit: " + lit.size() + ", " + site.level.getBlockState(site.at(tnt)));
+        }).thenEnd();
+    }
+
+    @GameTest(maxTicks = 8000)
+    public void aBucketTakesNothingThere(GameTestHelper helper) {
+        Site site = new Site(helper);
+        BlockPos lava = new BlockPos(-8, 1, 5);
+        AtomicReference<Viewer> guest = new AtomicReference<>();
+        site.then(() -> {
+            for (Direction side : Direction.values())
+                if (side != Direction.UP)
+                    site.set(lava.relative(side), Blocks.STONE.defaultBlockState());
+            site.set(lava, Blocks.LAVA.defaultBlockState());
+            guest.set(Viewer.visitor(helper, GameType.SURVIVAL));
+        });
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            Viewer one = guest.get();
+            one.standAt(Vec3.atBottomCenterOf(site.at(lava.west())).add(0, 1, 0));
+            one.player.lookAt(EntityAnchorArgument.Anchor.EYES, Vec3.atCenterOf(site.at(lava)));
+            one.player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BUCKET));
+            one.player.gameMode.useItem(one.player, site.level, one.player.getMainHandItem(),
+                    InteractionHand.MAIN_HAND);
+            helper.assertTrue(site.level.getBlockState(site.at(lava)).is(Blocks.LAVA), "The lava is gone");
+            helper.assertTrue(one.player.getMainHandItem().is(Items.BUCKET),
+                    "It is there twice: " + one.player.getMainHandItem());
+        });
+        thenEndTheWork(site).then(() -> {
+            Viewer one = guest.get();
+            one.player.gameMode.useItem(one.player, site.level, one.player.getMainHandItem(),
+                    InteractionHand.MAIN_HAND);
+            helper.assertTrue(one.player.getMainHandItem().is(Items.LAVA_BUCKET), "Still refused afterwards");
+            Viewer.leave(one);
+        }).thenEnd();
+    }
+
+    /** The file of the history already tells that it moves: after a crash, it would be there twice. */
+    @GameTest(maxTicks = 8000)
+    public void nobodyPicksUpWhatMoves(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<ItemEntity> item = new AtomicReference<>();
+        AtomicReference<Viewer> guest = new AtomicReference<>();
+        AtomicReference<Job> job = new AtomicReference<>();
+        site.then(() -> {
+            Vec3 place = Vec3.atBottomCenterOf(site.at(new BlockPos(0, SIDE, 9)));
+            item.set(new ItemEntity(site.level, place.x, place.y, place.z, new ItemStack(Items.DIAMOND), 0, 0, 0));
+            item.get().setNoPickUpDelay();
+            site.level.addFreshEntity(item.get());
+            guest.set(Viewer.visitor(helper, GameType.SURVIVAL));
+        });
+        thenStart(site).then(() -> job.set(site.works().jobs.getLast()))
+                .thenWait("save", () -> job.get().isSavedOrWritten()).then(() -> {
+                    helper.assertFalse(job.get().isWriting(), "Too late for this test");
+                    Viewer one = guest.get();
+                    one.standAt(Vec3.atBottomCenterOf(site.at(new BlockPos(-1, SIDE, 9))));
+                    one.player.doTick();
+                    helper.assertTrue(one.player.getInventory().countItem(Items.DIAMOND) == 0, "Picked up");
+                    helper.assertFalse(item.get().isRemoved(), "It is gone");
+                    Viewer.leave(one);
+                });
+        thenEndTheWork(site).then(() -> {
+            site.isMoved(true);
+            helper.assertTrue(
+                    site.items().stream().anyMatch(
+                            one -> one.getItem().is(Items.DIAMOND) && one.getZ() > site.from.getZ() + BY.getZ()),
+                    "It did not follow");
         }).thenEnd();
     }
 }
