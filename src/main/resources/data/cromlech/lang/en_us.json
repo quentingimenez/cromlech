@@ -58,6 +58,7 @@
   "cromlech.refusal.point_exists": "There is already a point here: %s",
   "cromlech.refusal.other_dimension": "This project is in %s",
   "cromlech.refusal.no_such_point": "There is no point %s",
+  "cromlech.refusal.no_point_left": "There is no point left to remove",
   "cromlech.refusal.too_many_ignored": "At most %s blocks can be left alone",
   "cromlech.refusal.not_ignored": "It was not left alone: %s",
   "cromlech.refusal.too_many_exceptions": "At most %s blocks can be chosen one by one",

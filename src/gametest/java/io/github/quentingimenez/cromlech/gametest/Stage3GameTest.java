@@ -361,4 +361,36 @@ public class Stage3GameTest {
         Viewer.leave(owner, admin, master);
         helper.succeed();
     }
+
+    // --- Points
+
+    /** The point which is held is this one, whatever its number becomes. */
+    @GameTest
+    public void heldPointKeepsItsPlace(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.addPoint(helper.absolutePos(STONE.east()), helper.getLevel().dimension()));
+        viewer.can(() -> viewer.workshop().holdOrPut(viewer.player, helper.absolutePos(STONE.above())));
+        viewer.edit(Edit.removePoint(0));
+        viewer.can(() -> viewer.workshop().holdOrPut(viewer.player, helper.absolutePos(STONE.west())));
+        List<BlockPos> wanted = List.of(helper.absolutePos(STONE.west()), helper.absolutePos(STONE.east()));
+        helper.assertTrue(project(viewer).points().equals(wanted), "Points " + project(viewer).points());
+
+        viewer.can(() -> viewer.workshop().holdOrPut(viewer.player, helper.absolutePos(STONE.west())));
+        viewer.edit(Edit.removePoint(0));
+        viewer.cannot("no_point_here",
+                () -> viewer.workshop().holdOrPut(viewer.player, helper.absolutePos(STONE.west())));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void noPointIsLeft(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.clearPoints());
+        viewer.forgetPackets();
+        punch(viewer);
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.refusal.no_point_left")), "Told " + viewer.told());
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
 }

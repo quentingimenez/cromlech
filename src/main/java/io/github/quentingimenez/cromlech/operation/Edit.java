@@ -69,7 +69,11 @@ public interface Edit {
     }
 
     static Edit removeLastPoint() {
-        return project -> removePoint(project.points().size() - 1).apply(project);
+        return project -> {
+            if (project.points().isEmpty())
+                throw new Refusal("no_point_left");
+            return removePoint(project.points().size() - 1).apply(project);
+        };
     }
 
     static Edit movePoint(int index, BlockPos pos, ResourceKey<Level> dimension) {
