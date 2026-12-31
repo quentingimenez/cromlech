@@ -9,12 +9,15 @@ import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import io.github.quentingimenez.cromlech.world.Frozen;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
@@ -261,6 +264,27 @@ public class StillGameTest {
     private static int diamonds(Decoration decoration) {
         return decoration.data().getListOrEmpty("Items").compoundStream().mapToInt(item -> item.getIntOr("count", 0))
                 .sum();
+    }
+
+    /** Who may do it is asked again once it is worked out, for the changes of the others too. */
+    @GameTest(maxTicks = 8000)
+    public void whoeverMayNotAnyMoreIsRefused(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<Viewer> other = new AtomicReference<>();
+        site.then(() -> site.viewer.edit(Edit.move(BY, false))).thenRequest(Order.Kind.APPLY).then(() -> {
+            other.set(Viewer.builder(helper));
+            ServerLevel level = site.level;
+            level.getServer().getPlayerList().op(other.get().player.nameAndId(),
+                    Optional.of(LevelBasedPermissionSet.OWNER), Optional.empty());
+            int number = LargeGameTest.last(site, site.works());
+            other.get().can(() -> site.works().request(other.get().player, Order.Kind.UNDO, number));
+            // May still change the world, but only with what is theirs
+            other.get().op();
+        }).thenWait("work", () -> !site.works().isBusy(other.get().player)).then(() -> {
+            site.isMoved(true);
+            helper.assertTrue(other.get().told().contains("cromlech.refusal.not_yours"), "Told: " + other.get().told());
+            Viewer.leave(other.get());
+        }).thenEnd();
     }
 
     /** On top of a cellar, there is the ground. */
