@@ -3,11 +3,13 @@
 */
 package io.github.quentingimenez.cromlech.apply;
 
+import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.io.IOException;
 import java.util.List;
+import java.util.stream.Stream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -374,5 +376,25 @@ public class Stage6GameTest {
 
     private static int signal(GameTestHelper helper, BlockPos comparator) {
         return helper.getBlockEntity(comparator, ComparatorBlockEntity.class).getOutputSignal();
+    }
+
+    // --- What to know before
+
+    /** A piston without its head deletes whatever is in front of it once it comes back. */
+    @GameTest(environment = APART)
+    public void aCutPistonIsTold(GameTestHelper helper) {
+        floor(helper);
+        BlockPos piston = new BlockPos(3, 2, 2);
+        put(helper, piston, Blocks.PISTON.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST)
+                .setValue(BlockStateProperties.EXTENDED, true));
+        put(helper, piston.east(),
+                Blocks.PISTON_HEAD.defaultBlockState().setValue(BlockStateProperties.FACING, Direction.EAST));
+        Viewer viewer = choose(helper, Edit.move(new BlockPos(0, 4, 0), false));
+        Works.Answer answer = viewer
+                .can(() -> viewer.workshop().works().request(viewer.player, Order.Kind.APPLY, null));
+        List<Cell> cut = Stream.of(piston.above(4), piston.east()).map(helper::absolutePos).map(Content::cell).toList();
+        helper.assertTrue(answer.order().report().loose().containsAll(cut),
+                answer.order().report().loose() + " and not " + cut);
+        leave(viewer);
     }
 }
