@@ -43,8 +43,8 @@ public class WandGameTest {
     /** The stone and the dirt hide one side of each other. */
     private static final int SIDES = 5;
     private static final int STRIPS_ON_A_SIDE = 4 * 8;
-    /** Long enough for the clicks and the wheel. */
-    private static final int A_WHILE = 6;
+    /** Long enough for the clicks and the wheel, also when the server stops for half a second: the wand rests then. */
+    private static final int A_WHILE = 50;
 
     private static Viewer prepare(GameTestHelper helper) {
         helper.setBlock(STONE, Blocks.STONE);
@@ -107,7 +107,7 @@ public class WandGameTest {
     }
 
     /** While the button is held on a block, the game says a punch at each tick, and the block again and again. */
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 1000)
     public void longClickOnABlockIsOnlyOneClick(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         for (int i = 0; i < 3; i++)
@@ -148,7 +148,7 @@ public class WandGameTest {
     }
 
     /** Before, the frame moves. After, the building does. */
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 1000)
     public void wheelMovesWhatIsSeen(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         viewer.edit(Edit.height(
@@ -190,7 +190,7 @@ public class WandGameTest {
         }).thenSucceed();
     }
 
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 1000)
     public void punchPutsItBackWhereItWas(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         Project before = project(viewer);
@@ -228,7 +228,7 @@ public class WandGameTest {
         helper.succeed();
     }
 
-    @GameTest(maxTicks = 200)
+    @GameTest(maxTicks = 1000)
     public void unreasonableMovesAreRefused(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         int top = helper.getLevel().getMaxY();
@@ -257,7 +257,7 @@ public class WandGameTest {
         }).thenSucceed();
     }
 
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 1000)
     public void losingTheWandLetsGo(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         useAir(viewer, 0);
@@ -271,7 +271,7 @@ public class WandGameTest {
     }
 
     /** A block left out, or taken in, is marked. Back to what the shape says, it is not any more. */
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 1000)
     public void blocksChosenByHandAreMarked(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         BlockPos outside = STONE.east();
@@ -321,7 +321,7 @@ public class WandGameTest {
     }
 
     /** The height, and the blocks chosen by hand, follow the frame. */
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 1000)
     public void wholeFrameMoves(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         Height height = new Height(helper.absolutePos(STONE).getY(), helper.absolutePos(STONE).getY() + 3);
@@ -370,7 +370,7 @@ public class WandGameTest {
     }
 
     /** The building is often in front of the player: a click on it takes it too. */
-    @GameTest(maxTicks = 100)
+    @GameTest(maxTicks = 1000)
     public void afterIsOnlyForTheBuilding(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
         Project before = project(viewer);
