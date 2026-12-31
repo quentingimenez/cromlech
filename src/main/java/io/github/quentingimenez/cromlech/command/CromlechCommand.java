@@ -17,6 +17,7 @@ import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Works;
 import io.github.quentingimenez.cromlech.gui.Windows;
+import io.github.quentingimenez.cromlech.mixin.CommandSourceStackAccessor;
 import io.github.quentingimenez.cromlech.operation.Actor;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Refusal;
@@ -46,6 +47,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.permissions.Permissions;
 import net.minecraft.server.players.NameAndId;
 import net.minecraft.world.item.DyeColor;
 import org.jspecify.annotations.Nullable;
@@ -365,11 +367,23 @@ public final class CromlechCommand {
         return Component.translatable("cromlech." + key, details);
     }
 
+    /**
+     * The rights looked at are those of the player. Somebody else who uses "execute as" would borrow them: only who may
+     * do everything can. It is the level which counts, because other mods give rights to the player and not to whoever
+     * types.
+     */
+    private static void checkTypedBy(ServerPlayer player, CommandSourceStack source) throws Refusal {
+        if (((CommandSourceStackAccessor) source).cromlech$getTypedBy() != player.commandSource()
+                && !source.permissions().hasPermission(Permissions.COMMANDS_ADMIN))
+            throw new Refusal("not_allowed");
+    }
+
     private static Command<CommandSourceStack> run(Action action) {
         return context -> {
             CommandSourceStack source = context.getSource();
             ServerPlayer player = source.getPlayerOrException();
             try {
+                checkTypedBy(player, source);
                 Component message = action.run(Workshop.of(source.getServer()), player, context);
                 // Not in the chat: it is only worth reading now, and the next one takes its place
                 if (message != null)

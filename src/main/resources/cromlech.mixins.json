@@ -4,6 +4,7 @@
   "package": "io.github.quentingimenez.cromlech.mixin",
   "compatibilityLevel": "JAVA_25",
   "mixins": [
+    "CommandSourceStackAccessor",
     "EntityStorageAccessor",
     "PersistentEntitySectionManagerAccessor",
     "ServerCommonPacketListenerImplMixin",

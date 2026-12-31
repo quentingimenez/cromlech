@@ -3,6 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.gametest;
 
+import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.project.Project;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -324,8 +326,39 @@ public class Stage3GameTest {
         }).thenSucceed();
     }
 
+    // --- Rights
+
     private static void admin(Viewer viewer) {
         viewer.level().getServer().getPlayerList().op(viewer.player.nameAndId(),
                 Optional.of(LevelBasedPermissionSet.ADMIN), Optional.empty());
+    }
+
+    private static void run(Viewer viewer, CommandSourceStack source, Viewer as, String command) {
+        viewer.level().getServer().getCommands().performPrefixedCommand(source,
+                "execute as " + as.player.getPlainTextName() + " run cromlech " + command);
+    }
+
+    @GameTest
+    public void nobodyBorrowsRights(GameTestHelper helper) {
+        Viewer owner = prepare(helper);
+        String name = project(owner).name();
+        Viewer admin = Viewer.builder(helper);
+        admin(admin);
+        Viewer master = Viewer.builder(helper);
+        for (Viewer as : List.of(admin, owner)) {
+            master.forgetPackets();
+            run(master, master.player.createCommandSourceStack(), as, "delete " + name);
+            helper.assertTrue(owner.workshop().store().get(name) != null, "Deleted with the rights of another one");
+            helper.assertTrue(master.told().equals(List.of("cromlech.refusal.not_allowed")), "Told " + master.told());
+        }
+        // Themselves, and somebody who may do everything
+        run(owner, owner.player.createCommandSourceStack(), owner, "rotate 90");
+        helper.assertTrue(project(owner).motion().turns() == 1, "Not for oneself");
+        run(admin, admin.player.createCommandSourceStack(), owner, "reset");
+        helper.assertTrue(project(owner).motion().equals(Motion.NONE), "Not for an admin");
+        run(owner, helper.getLevel().getServer().createCommandSourceStack(), owner, "delete " + name);
+        helper.assertTrue(owner.workshop().store().get(name) == null, "Not for the console");
+        Viewer.leave(owner, admin, master);
+        helper.succeed();
     }
 }
