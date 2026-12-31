@@ -25,14 +25,19 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerInventoryPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.ItemLore;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import org.jetbrains.annotations.Nullable;
 
 /** The tool to choose blocks with. It is an item of the game with a mark: without the mod it is only a rod. */
@@ -55,13 +60,15 @@ public final class Wand {
 
     public static void initialize() {
         UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-            if (isHeldBy(player) && hand == InteractionHand.MAIN_HAND)
-                return use(player, hit.getBlockPos());
-            return protect(player, hit.getBlockPos());
+            if (!isHeldBy(player))
+                return protect(player, hit.getBlockPos());
+            return hand == InteractionHand.MAIN_HAND ? use(player, hit.getBlockPos()) : keepOtherHand(player);
         });
-        UseItemCallback.EVENT.register((player, level, hand) -> isHeldBy(player) && hand == InteractionHand.MAIN_HAND
-                ? use(player, null)
-                : InteractionResult.PASS);
+        UseItemCallback.EVENT.register((player, level, hand) -> {
+            if (!isHeldBy(player))
+                return InteractionResult.PASS;
+            return hand == InteractionHand.MAIN_HAND ? use(player, null) : keepOtherHand(player);
+        });
         // Whoever is in front of the wand is not touched: it is a click in the air
         UseEntityCallback.EVENT.register((player, level, hand, entity,
                 hit) -> isHeldBy(player) ? InteractionResult.FAIL : InteractionResult.PASS);
@@ -127,6 +134,15 @@ public final class Wand {
         return InteractionResult.FAIL;
     }
 
+    /** The wand does nothing by itself in the game of the player, which then tries the other hand. */
+    private static InteractionResult keepOtherHand(Player clicking) {
+        // It believes that it used what is there
+        if (clicking instanceof ServerPlayer player)
+            player.connection.send(
+                    new ClientboundSetPlayerInventoryPacket(Inventory.SLOT_OFFHAND, player.getOffhandItem().copy()));
+        return InteractionResult.FAIL;
+    }
+
     // The game says again that the button is held, and says a click on a block twice: on the block, then in the air
     private static boolean isNewClick(ServerPlayer player) {
         int now = now(player);
@@ -158,6 +174,24 @@ public final class Wand {
         }
         if (isHeldBy(player))
             punch(player, pos);
+    }
+
+    /**
+     * The game of the player broke a block with the wand. The server would believe it when the last block which was hit
+     * with something else is the same. Gives whether it was for the wand.
+     */
+    public static boolean onBroken(ServerPlayer player, BlockPos pos) {
+        if (!isHeldBy(player))
+            return false;
+        // Reading a far place would load it
+        if (player.isWithinBlockInteractionRange(pos, 1)) {
+            player.connection.send(new ClientboundBlockUpdatePacket(player.level(), pos));
+            BlockEntity content = player.level().getBlockEntity(pos);
+            Packet<?> update = content == null ? null : content.getUpdatePacket();
+            if (update != null)
+                player.connection.send(update);
+        }
+        return true;
     }
 
     private static void punch(ServerPlayer player, @Nullable BlockPos pos) {

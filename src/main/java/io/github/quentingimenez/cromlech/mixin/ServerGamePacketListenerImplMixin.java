@@ -24,10 +24,19 @@ public abstract class ServerGamePacketListenerImplMixin {
     @Shadow
     public ServerPlayer player;
 
+    @Shadow
+    public abstract void ackBlockChangesUpTo(int sequence);
+
     @Inject(method = "handlePlayerAction", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;resetLastActionTime()V"), cancellable = true)
-    private void cromlech$swapPreview(ServerboundPlayerActionPacket packet, CallbackInfo info) {
+    private void cromlech$actWithTheWand(ServerboundPlayerActionPacket packet, CallbackInfo info) {
         if (packet.getAction() == ServerboundPlayerActionPacket.Action.SWAP_ITEM_WITH_OFFHAND && Wand.onSwap(player))
             info.cancel();
+        if (packet.getAction() == ServerboundPlayerActionPacket.Action.STOP_DESTROY_BLOCK
+                && Wand.onBroken(player, packet.getPos())) {
+            // Without it, the game of the player keeps the hole
+            this.ackBlockChangesUpTo(packet.getSequence());
+            info.cancel();
+        }
     }
 
     @Inject(method = "handlePunch", at = @At("TAIL"))
