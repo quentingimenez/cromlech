@@ -23,6 +23,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
+import net.minecraft.world.level.block.WeatheringCopper;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
@@ -42,6 +43,7 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
             Set.of(Blocks.NETHERRACK, Blocks.CRIMSON_NYLIUM, Blocks.WARPED_NYLIUM));
     /** Swaps east and west, as a motion does. */
     private static final Mirror MIRROR = Mirror.FRONT_BACK;
+    private static final String TYPE = "id";
     private static final String BEES = "bees";
     private static final List<String> HIDDEN_ITEMS = List.of("LootTable", "LootTableSeed", "item");
     /** A lectern which shows a book it does not have takes no other one. */
@@ -132,6 +134,11 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         return block.data() != null && !this.emptied(block).equals(block);
     }
 
+    @Override
+    public boolean canHold(Content block) {
+        return block.data() != null;
+    }
+
     /** A sign keeps its text and a banner its drawing: only what would exist twice goes away. */
     @Override
     public Content emptied(Content block) {
@@ -154,8 +161,13 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public boolean isSameBlock(Content one, Content other) {
-        return one.state().is(other.state().getBlock()) || GROWING.stream()
-                .anyMatch(same -> same.contains(one.state().getBlock()) && same.contains(other.state().getBlock()));
+        return isSame(one.state().getBlock(), other.state().getBlock());
+    }
+
+    /** One turns into the other by itself. */
+    public static boolean isSame(Block one, Block other) {
+        return WeatheringCopper.getFirst(one) == WeatheringCopper.getFirst(other)
+                || GROWING.stream().anyMatch(same -> same.contains(one) && same.contains(other));
     }
 
     @Override
@@ -200,7 +212,16 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
     }
 
     @Override
+    public boolean canTakeFrom(Content block, Content other) {
+        return this.isSameBlock(block, other) || block.data() != null && this.holdsItems(other)
+                && block.data().getString(TYPE).equals(other.data().getString(TYPE));
+    }
+
+    @Override
     public Content withDataOf(Content block, Content data) {
-        return new Content(block.state(), data.data());
+        BlockState state = block.state();
+        for (BooleanProperty shown : SHOWN_ITEMS)
+            state = state.trySetValue(shown, data.state().getValueOrElse(shown, false));
+        return new Content(state, data.data());
     }
 }

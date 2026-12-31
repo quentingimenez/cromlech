@@ -203,6 +203,52 @@ class PlannerTest {
         assertEquals(Map.of(at(0), new Piece("chest", 0, "nothing left"), at(1), CHEST), ground.copy());
     }
 
+    /** Barrels in a row, all empty: each one is on the place of another, and is still itself. */
+    @Test
+    void anEmptyBarrelOnAnotherIsAMove() {
+        for (int x = 0; x < 3; x++)
+            ground.set(at(x), new Piece("barrel", 0, ""));
+        ChangeSet<Piece> done = plan(Set.of(at(0), at(1), at(2)), EAST, false);
+        ground.apply(done);
+        for (int x = 1; x <= 3; x++)
+            ground.set(at(x), new Piece("barrel", 0, x + " apples"));
+        ChangeSet<Piece> undone = done.undone(Piece.PALETTE, ground::get);
+        assertEquals(List.of(), undone.lost(Piece.PALETTE));
+        ground.apply(undone);
+        assertEquals(Map.of(at(0), new Piece("barrel", 0, "1 apples"), at(1), new Piece("barrel", 0, "2 apples"), at(2),
+                new Piece("barrel", 0, "3 apples")), ground.copy());
+    }
+
+    /** Another block in place of the chest: its items do not fit in, and are told. */
+    @Test
+    void whatDoesNotComeBackIsTold() {
+        ground.set(at(0), CHEST);
+        ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
+        ground.apply(done);
+        Piece barrel = new Piece("barrel", 0, "10 apples");
+        ground.set(at(1), barrel);
+        ChangeSet<Piece> undone = done.undone(Piece.PALETTE, ground::get);
+        assertEquals(List.of(at(1)), undone.lost(Piece.PALETTE));
+        ground.apply(undone);
+        assertEquals(Map.of(at(0), new Piece("chest", 0, "")), ground.copy());
+        ground.apply(undone.undone(Piece.PALETTE, ground::get));
+        assertEquals(Map.of(at(1), barrel), ground.copy());
+    }
+
+    @Test
+    void aCopyOnItselfIsNotAChange() {
+        ground.set(at(0), CHEST);
+        ground.set(at(1), PLANKS);
+        assertEquals(Map.of(), plan(Set.of(at(0), at(1)), Motion.NONE, true).changes());
+        // The middle one is its own copy: it only turns, with all it holds
+        ChangeSet<Piece> turned = plan(Set.of(at(0), at(1)), Motion.NONE.turned(1), true);
+        assertEquals(List.of(), turned.lost(Piece.PALETTE));
+        ground.apply(turned);
+        assertEquals(new Piece("chest", 1, "3 diamonds"), ground.get(at(0)));
+        ground.apply(turned.undone(Piece.PALETTE, ground::get));
+        assertEquals(CHEST, ground.get(at(0)));
+    }
+
     @Test
     void theSameBlocksAreAlike() {
         ground.set(at(0), CHEST);
@@ -236,6 +282,34 @@ class PlannerTest {
         assertEquals(before, here.copy());
         here.apply(undone.undone(Piece.PALETTE, here::get));
         assertEquals(after, here.copy());
+    }
+
+    /** Players go on living there between a change and its way back. */
+    @Property
+    void nothingIsLostUntoldNorDoubled(@ForAll("worlds") Map<Cell, Piece> world, @ForAll("cells") Set<Cell> selected,
+            @ForAll("motions") Motion motion, @ForAll boolean isCopy, @ForAll("worlds") Map<Cell, Piece> since) {
+        Ground here = new Ground();
+        world.forEach(here::set);
+        ChangeSet<Piece> done = Planner.plan(selected, Cell.ZERO, motion, isCopy, Piece.PALETTE, here::get, null);
+        here.apply(done);
+        since.forEach(here::set);
+        // Each item is the only one of its kind
+        for (Map.Entry<Cell, Piece> one : here.copy().entrySet())
+            if (Piece.PALETTE.canHold(one.getValue()))
+                here.set(one.getKey(), new Piece(one.getValue().name(), one.getValue().facing(), "" + one.getKey()));
+        Map<Cell, Piece> before = here.copy();
+
+        ChangeSet<Piece> undone = done.undone(Piece.PALETTE, here::get);
+        List<Cell> lost = undone.lost(Piece.PALETTE);
+        here.apply(undone);
+        before.forEach((cell, piece) -> {
+            if (!Piece.PALETTE.canHold(piece))
+                return;
+            long times = here.copy().values().stream().filter(now -> now.items().equals(piece.items())).count();
+            assertEquals(lost.contains(cell) ? 0 : 1, times, () -> piece + " at " + cell);
+        });
+        here.apply(undone.undone(Piece.PALETTE, here::get));
+        assertEquals(before, here.copy());
     }
 
     @Property

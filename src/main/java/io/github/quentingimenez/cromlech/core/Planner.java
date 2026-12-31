@@ -37,8 +37,10 @@ public final class Planner {
         for (Cell cell : taken) {
             Cell target = motion.apply(cell, pivot);
             B block = palette.turned(world.apply(cell), motion);
+            // A copy right on the first one is the first one
+            boolean isAnother = isCopy && !target.equals(cell);
             changes.put(target,
-                    isCopy
+                    isAnother
                             ? new Change<>(world.apply(target), palette.emptied(block), null)
                             : new Change<>(world.apply(target), block, palette.isAir(block) ? null : cell));
         }
@@ -51,9 +53,12 @@ public final class Planner {
         }
         changes.entrySet().removeIf(entry -> {
             Change<B> change = entry.getValue();
-            // A chest which covers one like it has moved all the same: its items have to come back from there
+            // The air of a cave is another one, but nobody sees it
+            if (palette.isAir(change.before()) && palette.isAir(change.after()))
+                return true;
+            // A chest which covers one like it has moved all the same: what is put in it has to come back from there
             boolean isAnotherChest = change.from() != null && !change.from().equals(entry.getKey())
-                    && palette.holdsItems(change.after());
+                    && palette.canHold(change.after());
             return change.before().equals(change.after()) && !isAnotherChest;
         });
         return new ChangeSet<>(changes);

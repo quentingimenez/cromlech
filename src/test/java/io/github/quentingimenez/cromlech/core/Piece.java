@@ -3,9 +3,12 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
+import java.util.Set;
+
 /** A block of the tests: its name, the side it faces and what it holds. */
 record Piece(String name, int facing, String items) {
     static final Piece AIR = new Piece("air", 0, "");
+    private static final Set<String> CONTAINERS = Set.of("chest", "barrel");
     static final Palette<Piece> PALETTE = new Palette<>() {
         @Override
         public Piece air() {
@@ -36,6 +39,11 @@ record Piece(String name, int facing, String items) {
         }
 
         @Override
+        public boolean canHold(Piece piece) {
+            return CONTAINERS.contains(piece.name);
+        }
+
+        @Override
         public Piece emptied(Piece piece) {
             return new Piece(piece.name, piece.facing, "");
         }
@@ -43,6 +51,11 @@ record Piece(String name, int facing, String items) {
         @Override
         public boolean isSameBlock(Piece one, Piece other) {
             return one.name.equals(other.name);
+        }
+
+        @Override
+        public boolean canTakeFrom(Piece piece, Piece other) {
+            return this.isSameBlock(piece, other);
         }
 
         @Override

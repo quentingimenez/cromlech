@@ -65,7 +65,7 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
 
     /**
      * The way back, once applied. A chest comes back with what it holds now, or empty when it is gone: otherwise its
-     * items would exist twice.
+     * items would exist twice. What stands in its place and holds something else does not come back: it is lost.
      */
     public ChangeSet<B> undone(Palette<B> palette, Function<Cell, B> world) {
         Map<Cell, Cell> movedTo = new HashMap<>();
@@ -76,13 +76,13 @@ public record ChangeSet<B>(Map<Cell, Change<B>> changes) {
         Map<Cell, Change<B>> back = new LinkedHashMap<>();
         changes.forEach((cell, change) -> {
             Cell to = movedTo.get(cell);
-            B after = to == null ? change.before() : carry(palette, change.before(), world.apply(to));
-            back.put(cell, new Change<>(world.apply(cell), after, to));
+            B now = to == null ? null : world.apply(to);
+            if (now != null && palette.canTakeFrom(change.before(), now))
+                back.put(cell, new Change<>(world.apply(cell), palette.withDataOf(change.before(), now), to));
+            else
+                back.put(cell, new Change<>(world.apply(cell),
+                        to == null ? change.before() : palette.emptied(change.before()), null));
         });
         return new ChangeSet<>(back);
-    }
-
-    private static <B> B carry(Palette<B> palette, B block, B now) {
-        return palette.isSameBlock(block, now) ? palette.withDataOf(block, now) : palette.emptied(block);
     }
 }
