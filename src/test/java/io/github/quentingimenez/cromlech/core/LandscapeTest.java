@@ -354,6 +354,39 @@ class LandscapeTest {
         this.assertFlat(0, "Over a cellar");
     }
 
+    /** Its floor is one step higher than the grass, and its door is open: the air under it does not leave. */
+    @Test
+    void aLowCellarUnderTheHouseIsFilled() {
+        this.land((x, z) -> 0);
+        Set<Cell> house = this.house(1, 6);
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                for (int y = -1; y <= 0; y++) {
+                    house.add(new Cell(x, y, z));
+                    ground.set(new Cell(x, y, z), Piece.AIR);
+                }
+        ground.set(new Cell(2, 1, 2), SLAB);
+        ground.set(new Cell(1, 1, 2), Piece.AIR);
+        ground.set(new Cell(0, 2, 2), Piece.AIR);
+        go(house, by(0, 100, 0), false);
+        this.assertFlat(0, "Over a cellar");
+    }
+
+    /** Its water leaves too: the bottom was seen, but it is not how the land was. */
+    @Test
+    void aPoolWhichLeavesIsFilled() {
+        this.land((x, z) -> 0);
+        Set<Cell> pool = new HashSet<>();
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                for (int y = -1; y <= 0; y++) {
+                    ground.set(new Cell(x, y, z), WATER);
+                    pool.add(new Cell(x, y, z));
+                }
+        go(pool, by(0, 100, 0), false);
+        this.assertFlat(0, "A pool");
+    }
+
     /** No grass as far as one looks: what is under the pavement tells what to put, and its top how high. */
     @Test
     void theHoleInAPavedSquareIsFilled() {
