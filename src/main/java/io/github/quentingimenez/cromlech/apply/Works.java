@@ -150,7 +150,7 @@ public final class Works {
             Cromlech.LOGGER.error("Entry {} of the history cannot be read", entry.number(), exception);
             throw new Refusal("cannot_read");
         }
-        Selection.checkLoaded(saved.changes().changes().keySet().stream().map(Cell::column).toList(), level);
+        Selection.checkChunks(saved.chunks(), level);
         WorldPalette palette = new WorldPalette(level);
         ChangeSet<Content> back = saved.changes().undone(palette, cell -> Content.read(level, Content.pos(cell)));
         List<Decoration> decorations = saved.decorations().stream().map(Decoration::undone).toList();

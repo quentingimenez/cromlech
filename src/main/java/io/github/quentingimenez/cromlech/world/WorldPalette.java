@@ -20,7 +20,6 @@ import net.minecraft.world.Clearable;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.Mirror;
 import net.minecraft.world.level.block.PipeBlock;
 import net.minecraft.world.level.block.Rotation;
@@ -30,6 +29,8 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
 import net.minecraft.world.level.block.state.properties.SideChainPart;
 import net.minecraft.world.level.block.state.properties.StairsShape;
+import net.minecraft.world.level.material.FluidState;
+import org.jetbrains.annotations.Nullable;
 
 /** The blocks of the game. */
 public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<Content> {
@@ -169,12 +170,21 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
 
     @Override
     public boolean isOpen(Content block) {
-        return block.state().canBeReplaced() || block.state().is(GIVES_WAY);
+        return block.state().canBeReplaced();
     }
 
     @Override
-    public boolean isLiquid(Content block) {
-        return block.state().getBlock() instanceof LiquidBlock && block.state().getFluidState().isSource();
+    public boolean givesWay(Content block) {
+        return this.isOpen(block) || block.state().is(GIVES_WAY);
+    }
+
+    @Override
+    public @Nullable Content liquid(Content block) {
+        FluidState liquid = block.state().getFluidState();
+        // A fence in the water is a wall: what is behind it may be dry
+        return liquid.isSource() && block.state().getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
+                ? new Content(liquid.createLegacyBlock(), null)
+                : null;
     }
 
     @Override

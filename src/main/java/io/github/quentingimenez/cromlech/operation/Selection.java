@@ -68,6 +68,10 @@ public record Selection(Set<Column> columns, int bottom, int top, Set<Cell> cell
             for (int x = column.x() - around >> 4; x <= column.x() + around >> 4; x++)
                 for (int z = column.z() - around >> 4; z <= column.z() + around >> 4; z++)
                     chunks.add(new ChunkPos(x, z));
+        checkChunks(chunks, level);
+    }
+
+    public static void checkChunks(Set<ChunkPos> chunks, ServerLevel level) throws Refusal {
         for (ChunkPos chunk : chunks)
             if (level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null)
                 throw new Refusal(NOT_LOADED);

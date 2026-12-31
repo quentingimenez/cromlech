@@ -103,9 +103,10 @@ public class WorldGameTest {
             wanted.put(block, "natural");
         wanted.put(Blocks.DIRT_PATH, "worked");
         wanted.put(Blocks.FARMLAND, "worked");
-        for (Block block : List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.WATER, Blocks.SHORT_GRASS, Blocks.SNOW,
-                Blocks.POPPY, Blocks.SUNFLOWER, Blocks.BROWN_MUSHROOM))
-            wanted.put(block, "open");
+        for (Block block : List.of(Blocks.AIR, Blocks.CAVE_AIR, Blocks.WATER, Blocks.SHORT_GRASS, Blocks.SNOW))
+            wanted.put(block, "opengives way");
+        for (Block block : List.of(Blocks.POPPY, Blocks.SUNFLOWER, Blocks.BROWN_MUSHROOM))
+            wanted.put(block, "gives way");
         for (Block block : List.of(Blocks.OAK_PLANKS, Blocks.COBBLESTONE, Blocks.STONE_BRICKS, Blocks.OAK_LOG,
                 Blocks.GLASS, Blocks.BEDROCK, Blocks.SUSPICIOUS_SAND, Blocks.SUSPICIOUS_GRAVEL, Blocks.ICE,
                 Blocks.PACKED_ICE_BRICKS, Blocks.CHISELED_PACKED_ICE, Blocks.DYED_TERRACOTTA.cyan(), Blocks.OAK_LEAVES,
@@ -114,7 +115,7 @@ public class WorldGameTest {
         wanted.forEach((block, kind) -> {
             Content content = new Content(block.defaultBlockState(), null);
             String is = (palette.isNatural(content) ? "natural" : "") + (palette.isWorked(content) ? "worked" : "")
-                    + (palette.isOpen(content) ? "open" : "");
+                    + (palette.isOpen(content) ? "open" : "") + (palette.givesWay(content) ? "gives way" : "");
             helper.assertTrue(is.equals(kind), block + " is " + is);
         });
         for (Block block : List.of(Blocks.STONE, Blocks.OAK_PLANKS, Blocks.DIRT_PATH, Blocks.ICE))
@@ -122,10 +123,12 @@ public class WorldGameTest {
         for (Block block : List.of(Blocks.OAK_LEAVES, Blocks.OAK_LOG, Blocks.POPPY, Blocks.TORCH, Blocks.WATER))
             helper.assertFalse(palette.holds(new Content(block.defaultBlockState(), null)), block + " holds ground");
         BlockState water = Blocks.WATER.defaultBlockState();
-        helper.assertTrue(palette.isLiquid(new Content(water, null)), "Water is not a liquid");
+        for (BlockState state : List.of(water, Blocks.SEAGRASS.defaultBlockState(), Blocks.KELP.defaultBlockState()))
+            helper.assertTrue(new Content(water, null).equals(palette.liquid(new Content(state, null))),
+                    state + " is not in water");
         for (BlockState state : List.of(water.setValue(LiquidBlock.LEVEL, 3), Blocks.STONE.defaultBlockState(),
                 Blocks.OAK_FENCE.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true)))
-            helper.assertFalse(palette.isLiquid(new Content(state, null)), state + " would fill a lake");
+            helper.assertTrue(palette.liquid(new Content(state, null)) == null, state + " would fill a lake");
         for (Block block : List.of(Blocks.CRIMSON_NYLIUM, Blocks.WARPED_NYLIUM))
             helper.assertTrue(
                     palette.isSameBlock(new Content(block.defaultBlockState(), null),
