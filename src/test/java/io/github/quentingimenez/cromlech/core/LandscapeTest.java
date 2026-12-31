@@ -193,6 +193,34 @@ class LandscapeTest {
         assertColumn(2, 2, 0, GRASS, DIRT, DIRT, STONE);
     }
 
+    /** Bricks which lie over a small cave next to it: the land is at their level, not down there. */
+    @Test
+    void aCaveUnderAFloorIsNotTheLand() {
+        for (int depth : new int[]{2, 3, 4}) {
+            ground.pieces.clear();
+            this.land((x, z) -> 0);
+            for (int z = 1; z <= 3; z++)
+                ground.set(new Cell(5, 0, z), PLANKS);
+            for (int y = 1; y < depth; y++)
+                ground.set(new Cell(5, -y, 2), Piece.AIR);
+            go(this.house(0, 3), by(FAR, 0, 0), false);
+            for (int x = 0; x < 5; x++)
+                for (int z = 0; z < 5; z++)
+                    assertEquals(0, this.top(x, z), "At " + x + " " + z + ", next to a cave of " + (depth - 1));
+        }
+    }
+
+    /** What is built higher hides nothing: the land goes on under a roof, also down a slope. */
+    @Test
+    void theLandUnderARoofIsStillTheLand() {
+        this.land((x, z) -> x > 4 ? 0 : 2);
+        for (int x = 5; x <= 8; x++)
+            for (int z = -4; z <= 8; z++)
+                ground.set(new Cell(x, 3, z), PLANKS);
+        go(this.house(0, 5), by(FAR, 0, 0), false);
+        assertTrue(this.top(4, 2) <= 1, "At " + this.top(4, 2));
+    }
+
     /** Large enough for the middle to be far from all that is known. */
     @Test
     void aLargeHoleIsFilledToo() {
