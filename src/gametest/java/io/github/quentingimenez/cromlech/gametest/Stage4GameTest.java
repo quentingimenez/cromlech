@@ -123,6 +123,44 @@ public class Stage4GameTest {
                 new BlockHitResult(Vec3.atCenterOf(pos).add(0.4, 0.5, 0.4), Direction.UP, pos, false));
     }
 
+    /**
+     * In creative mode, the game breaks the block by itself, and puts a new one back when it is told that it may not.
+     */
+    @GameTest
+    public void aSignKeepsItsTextWhenItIsHit(GameTestHelper helper) {
+        helper.setBlock(LOW, Blocks.OAK_SIGN);
+        helper.getBlockEntity(LOW, SignBlockEntity.class).updateText(
+                text -> text.asMutable().setLine(0, Component.literal("Hello")).asImmutable(), SignTextSlot.FRONT);
+        Viewer viewer = moved(helper);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 3))));
+        this.checkTextAfterHit(viewer, new ItemStack(Items.DIRT), LOW.east(EAST));
+        this.checkTextAfterHit(viewer, Wand.create(), LOW.east(EAST));
+        look(viewer, PreviewMode.BEFORE);
+        this.checkTextAfterHit(viewer, Wand.create(), LOW);
+        helper.assertBlockPresent(Blocks.OAK_SIGN, LOW);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private void checkTextAfterHit(Viewer viewer, ItemStack held, BlockPos relative) {
+        BlockPos pos = viewer.helper.absolutePos(relative);
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, held);
+        viewer.forgetPackets();
+        viewer.player.connection.handlePlayerAction(new ServerboundPlayerActionPacket(
+                ServerboundPlayerActionPacket.Action.START_DESTROY_BLOCK, pos, Direction.UP, 1));
+        viewer.player.connection.tick();
+        boolean isBack = false;
+        boolean isTold = false;
+        for (Packet<?> packet : viewer.packets()) {
+            isBack |= packet instanceof ClientboundBlockChangedAckPacket;
+            // Before that, there is no sign to write on
+            isTold |= isBack && packet instanceof ClientboundBlockEntityDataPacket data && data.getPos().equals(pos)
+                    && data.getTag().toString().contains("Hello");
+        }
+        viewer.helper.assertTrue(isBack, "The click was not answered");
+        viewer.helper.assertTrue(isTold, "Blank sign at " + relative + " after a click with " + held);
+    }
+
     @GameTest
     public void aBundleHidesNothingLess(GameTestHelper helper) {
         helper.setBlock(LOW, Blocks.STONE);

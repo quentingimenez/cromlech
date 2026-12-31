@@ -25,12 +25,15 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
+import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
@@ -40,6 +43,8 @@ public final class Previews {
     // Read by every thread which sends a packet
     private static final Map<UUID, Cover> COVERS = new ConcurrentHashMap<>();
     private static final Map<UUID, Drawing> DRAWINGS = new HashMap<>();
+    /** The blocks a player tried to break and may not. */
+    private static final Map<UUID, Set<BlockPos>> REFUSED = new HashMap<>();
     // Our own packets are already right
     private static final ThreadLocal<Boolean> IS_OURS = ThreadLocal.withInitial(() -> false);
 
@@ -114,6 +119,7 @@ public final class Previews {
     /** The player is gone, or has a new world: there is nothing to send. */
     public static void forget(ServerPlayer player) {
         COVERS.remove(player.getUUID());
+        REFUSED.remove(player.getUUID());
         removeDrawing(player);
     }
 
@@ -152,6 +158,29 @@ public final class Previews {
                 (blocks, pos) -> blocks.hides(pos) ? true : null, blocks -> false);
     }
 
+    /**
+     * The player hit a block which stays there. In creative mode, their game already broke it, and puts a new one back
+     * once the server answers: a sign would be blank.
+     */
+    public static void refuseToBreak(ServerPlayer player, BlockPos pos) {
+        REFUSED.computeIfAbsent(player.getUUID(), id -> new HashSet<>()).add(pos.immutable());
+    }
+
+    private static void fillAgain(ServerPlayer player, @Nullable Cover cover, Consumer<Packet<?>> out) {
+        Set<BlockPos> refused = REFUSED.remove(player.getUUID());
+        if (refused == null)
+            return;
+        ServerLevel level = player.level();
+        for (BlockPos pos : refused) {
+            if (!level.isLoaded(pos))
+                continue;
+            Content content = cover != null && cover.hides(pos) ? cover.get(pos) : Content.read(level, pos);
+            BlockEntity holder = content.createHolder(level, pos);
+            if (holder != null)
+                out.accept(ClientboundBlockEntityDataPacket.create(holder));
+        }
+    }
+
     public static boolean isCovered(ServerPlayer player) {
         return COVERS.containsKey(player.getUUID());
     }
@@ -163,6 +192,9 @@ public final class Previews {
             out.accept(packet);
         else
             cover.filter(packet, out);
+        // The answer to the clicks, which only the thread of the server sends
+        if (packet instanceof ClientboundBlockChangedAckPacket)
+            fillAgain(player, cover, out);
     }
 
     /** How many lines, stones and numbers a player sees. */
