@@ -262,7 +262,7 @@ public final class Landscape<B> {
                 // From the rock over a cave, down to its floor
                 if (!this.isGround(above))
                     return Optional.empty();
-            } else if (soil.holds(block)) {
+            } else if (soil.covers(block)) {
                 cover = y;
             }
             above = block;

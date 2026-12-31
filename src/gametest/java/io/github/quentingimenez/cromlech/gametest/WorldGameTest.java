@@ -123,6 +123,11 @@ public class WorldGameTest {
             helper.assertTrue(palette.holds(new Content(block.defaultBlockState(), null)), block + " holds nothing");
         for (Block block : List.of(Blocks.OAK_LEAVES, Blocks.OAK_LOG, Blocks.POPPY, Blocks.TORCH, Blocks.WATER))
             helper.assertFalse(palette.holds(new Content(block.defaultBlockState(), null)), block + " holds ground");
+        for (Block block : List.of(Blocks.OAK_PLANKS, Blocks.OAK_LOG, Blocks.OAK_SLAB, Blocks.OAK_STAIRS,
+                Blocks.OAK_TRAPDOOR, Blocks.ICE))
+            helper.assertTrue(palette.covers(new Content(block.defaultBlockState(), null)), block + " is no floor");
+        for (Block block : List.of(Blocks.OAK_LEAVES, Blocks.POPPY, Blocks.TORCH, Blocks.WATER, Blocks.KELP))
+            helper.assertFalse(palette.covers(new Content(block.defaultBlockState(), null)), block + " is a floor");
         BlockState water = Blocks.WATER.defaultBlockState();
         for (BlockState state : List.of(water, Blocks.SEAGRASS.defaultBlockState(), Blocks.KELP.defaultBlockState()))
             helper.assertTrue(new Content(water, null).equals(palette.liquid(new Content(state, null))),
