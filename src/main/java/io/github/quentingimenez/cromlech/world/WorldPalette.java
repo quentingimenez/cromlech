@@ -30,6 +30,7 @@ import net.minecraft.world.level.block.piston.PistonBaseBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BooleanProperty;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.block.state.properties.SideChainPart;
 import net.minecraft.world.level.block.state.properties.StairsShape;
 import net.minecraft.world.level.material.FluidState;
@@ -60,6 +61,9 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
     /** What a crafter or a furnace does with what it holds: it would never stop if it comes back otherwise. */
     private static final List<BooleanProperty> SHOWN_WORK = List.of(BlockStateProperties.CRAFTING,
             BlockStateProperties.LIT);
+
+    private static final List<Property<?>> SIGNALS = List.of(BlockStateProperties.POWERED, BlockStateProperties.POWER,
+            BlockStateProperties.LIT, BlockStateProperties.EXTENDED, BlockStateProperties.TRIGGERED);
 
     @Override
     public Content air() {
@@ -169,9 +173,10 @@ public record WorldPalette(ServerLevel level) implements Palette<Content>, Soil<
         return block.createHolder(level, BlockPos.ZERO) instanceof Container;
     }
 
+    /** What has a signal may be about to change: a repeater which covers another one has to be put all the same. */
     @Override
     public boolean canHold(Content block) {
-        return block.data() != null;
+        return block.data() != null || SIGNALS.stream().anyMatch(block.state()::hasProperty);
     }
 
     /** A sign keeps its text and a banner its drawing: only what would exist twice goes away. */

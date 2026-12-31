@@ -18,7 +18,7 @@ public interface Palette<B> {
     /** Something would be lost with the block. */
     boolean holdsItems(B block);
 
-    /** It has something of its own, or may get some: it is never the same as another one like it. */
+    /** It has something of its own or to do, or may get some: it is never the same as another one like it. */
     boolean canHold(B block);
 
     /** The block without what it holds. */
