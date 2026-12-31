@@ -35,14 +35,18 @@ public final class Landscape<B> {
     private static final List<Cell> SIDES = List.of(new Cell(1, 0, 0), new Cell(-1, 0, 0), new Cell(0, 0, 1),
             new Cell(0, 0, -1));
     private static final int SMOOTHINGS = 64;
+    /** Higher than everything: nothing was built over it. */
+    private static final int NO_COVER = Integer.MAX_VALUE;
     /** Over a deeper place, the building stays in the air. */
     private static final int DEEPEST = 12;
 
     /**
+     * @param cover
+     *            how high what was built over it is: a floor, or a roof
      * @param isRock
      *            whether there is nothing but rock as far as one looks up and down: this is not its top
      */
-    private record Surface(Column column, int height, boolean isNatural, boolean isRock) {
+    private record Surface(Column column, int height, int cover, boolean isNatural, boolean isRock) {
         Cell cell() {
             return column.at(height);
         }
@@ -184,6 +188,11 @@ public final class Landscape<B> {
             if (all[number] != null
                     && (isInRock ? all[number].height < top : all[number].isRock || all[number].height > top + 1))
                 all[number] = null;
+        // Under a floor which is as low as the land, there is a cave: one walks on the floor
+        int middle = middle(all);
+        for (int number = grid.inside(); number < all.length; number++)
+            if (all[number] != null && all[number].cover <= middle)
+                all[number] = null;
         @Nullable
         Surface[] seen = new Surface[all.length];
         for (int number = grid.inside(); number < all.length; number++)
@@ -192,14 +201,19 @@ public final class Landscape<B> {
         return hill(grid, seen);
     }
 
+    private static int middle(@Nullable Surface[] land) {
+        int[] sorted = Arrays.stream(land).filter(Objects::nonNull).mapToInt(Surface::height).sorted().toArray();
+        return sorted.length == 0 ? 0 : sorted[sorted.length / 2];
+    }
+
     /** What is near the middle height, and all that goes on from there without a cliff: a steep hill is still land. */
     private static @Nullable Surface[] hill(Grid grid, @Nullable Surface[] seen) {
-        int[] sorted = Arrays.stream(seen).filter(Objects::nonNull).mapToInt(Surface::height).sorted().toArray();
+        int middle = middle(seen);
         @Nullable
         Surface[] hill = new Surface[seen.length];
         List<Integer> open = new ArrayList<>();
         for (int number = 0; number < seen.length; number++)
-            if (seen[number] != null && Math.abs(seen[number].height - sorted[sorted.length / 2]) <= STEEPEST) {
+            if (seen[number] != null && Math.abs(seen[number].height - middle) <= STEEPEST) {
                 hill[number] = seen[number];
                 open.add(number);
             }
@@ -237,20 +251,24 @@ public final class Landscape<B> {
 
     private Optional<Surface> surface(Column column, int bottom, int top) {
         int highest = top + REACH;
+        int cover = NO_COVER;
         B above = world.apply(column.at(highest + 1));
         for (int y = highest; y >= bottom - REACH; y--) {
             B block = world.apply(column.at(y));
             if (this.isGround(block)) {
                 if (soil.givesWay(above))
-                    return Optional.of(new Surface(column, y, soil.isNatural(block), false));
+                    return Optional.of(new Surface(column, y, cover, soil.isNatural(block), false));
                 // From the rock over a cave, down to its floor
                 if (!this.isGround(above))
                     return Optional.empty();
+            } else if (soil.holds(block)) {
+                cover = y;
             }
             above = block;
         }
         return this.isGround(above)
-                ? Optional.of(new Surface(column, highest, soil.isNatural(world.apply(column.at(highest))), true))
+                ? Optional.of(
+                        new Surface(column, highest, NO_COVER, soil.isNatural(world.apply(column.at(highest))), true))
                 : Optional.empty();
     }
 
