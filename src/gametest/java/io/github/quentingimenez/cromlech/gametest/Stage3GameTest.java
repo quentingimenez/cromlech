@@ -393,4 +393,25 @@ public class Stage3GameTest {
         Viewer.leave(viewer);
         helper.succeed();
     }
+
+    // --- Far projects
+
+    /** Working out a large building again each second, for nothing, slows the server down. */
+    @GameTest
+    public void farProjectWaitsForItsPlace(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.move(new BlockPos(6000, 0, 0), false));
+        viewer.forgetPackets();
+        viewer.workshop().tick();
+        helper.assertTrue(viewer.packets().isEmpty(), "Drawn again for nothing");
+        // Next to it is not enough
+        helper.getLevel().getChunk(helper.absolutePos(STONE).east(6100));
+        viewer.workshop().tick();
+        helper.assertTrue(viewer.packets().isEmpty(), "Drawn again because of another place");
+        helper.getLevel().getChunk(helper.absolutePos(STONE).east(6000));
+        viewer.workshop().tick();
+        helper.assertFalse(viewer.packets().isEmpty(), "Not drawn once loaded");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
 }

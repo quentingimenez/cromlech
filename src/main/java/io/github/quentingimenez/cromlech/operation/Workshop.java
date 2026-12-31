@@ -26,6 +26,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import org.jetbrains.annotations.Nullable;
 
@@ -363,11 +364,12 @@ public final class Workshop {
             // Otherwise the clicks of the wand would still be for a building which is not seen
             session.mode = PreviewMode.BEFORE;
             session.heldPoint = Session.NOTHING_HELD;
+            session.missing = null;
             Previews.clear(player);
             return;
         }
         Plan plan = known;
-        session.isTooFar = false;
+        session.missing = null;
         try {
             if (plan == null)
                 plan = this.plan(project);
@@ -375,7 +377,7 @@ public final class Workshop {
             // Not enough points yet: they are drawn alone
             Carrying.letGo(player);
             session.mode = PreviewMode.BEFORE;
-            session.isTooFar = unfinished.getKey().equals(Selection.NOT_LOADED);
+            session.missing = unfinished instanceof NotLoaded far ? far.getChunk() : null;
         }
         if (session.mode != PreviewMode.BEFORE && plan != null)
             session.shown = plan.changes();
@@ -389,8 +391,13 @@ public final class Workshop {
                 Carrying.letGo(player);
                 this.session(player.getUUID()).mode = PreviewMode.BEFORE;
                 this.redraw(player.getUUID());
-            } else if (this.session(player.getUUID()).isTooFar)
+            } else if (this.isNear(player, this.session(player.getUUID()).missing))
                 this.redraw(player.getUUID());
+    }
+
+    /** Working out a large project takes long: not before the place which was missing is there. */
+    private boolean isNear(ServerPlayer player, @Nullable ChunkPos missing) {
+        return missing != null && player.level().getChunkSource().getChunkNow(missing.x(), missing.z()) != null;
     }
 
     /** The player has another world around them: nothing drawn before is left. */
