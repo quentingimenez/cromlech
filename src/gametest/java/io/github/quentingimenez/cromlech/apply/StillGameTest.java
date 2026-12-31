@@ -16,6 +16,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.item.ItemStack;
@@ -185,5 +187,32 @@ public class StillGameTest {
                             one -> one.getItem().is(Items.DIAMOND) && one.getZ() > site.from.getZ() + BY.getZ()),
                     "It did not follow");
         }).thenEnd();
+    }
+
+    @GameTest(maxTicks = 8000)
+    public void whoeverSitsThereMayGetOut(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<Viewer> guest = new AtomicReference<>();
+        BlockPos place = new BlockPos(-20, 0, 5);
+        site.then(() -> {
+            site.set(place.below(), Blocks.STONE.defaultBlockState());
+            guest.set(Viewer.visitor(helper, GameType.SURVIVAL));
+            guest.get().standAt(Vec3.atBottomCenterOf(site.at(place)));
+            var cart = EntityTypes.MINECART.create(site.level, EntitySpawnReason.COMMAND);
+            cart.setPos(Vec3.atBottomCenterOf(site.at(place)));
+            site.level.addFreshEntity(cart);
+            helper.assertTrue(guest.get().player.startRiding(cart), "Not in the cart");
+        });
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            helper.assertTrue(guest.get().player.isPassenger(), "Out already");
+            guest.get().player.setShiftKeyDown(true);
+        });
+        site.sequence.thenIdle(3);
+        site.then(() -> {
+            helper.assertTrue(site.isWriting(), "It is over already");
+            helper.assertFalse(guest.get().player.isPassenger(), "Caught in the cart");
+            Viewer.leave(guest.get());
+        });
+        thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
     }
 }
