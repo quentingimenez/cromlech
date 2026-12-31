@@ -12,6 +12,7 @@ import io.github.quentingimenez.cromlech.world.BlockFilter;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.UnaryOperator;
 import net.minecraft.core.BlockPos;
@@ -98,7 +99,7 @@ public interface Edit {
     /** Without any point, what was decided for the last selection is over. What is ignored everywhere stays. */
     static Edit clearPoints() {
         return project -> project.withPoints(List.of()).withExceptions(List.of(), List.of())
-                .withHeight(Optional.empty()).withMotion(Motion.NONE, false);
+                .withHeight(Optional.empty()).withMotion(Motion.NONE, false).withLand(Map.of());
     }
 
     static Edit shape(ShapeKind kind) {
