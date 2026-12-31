@@ -126,6 +126,18 @@ public record Project(String name, UUID owner, String ownerName, List<NameAndId>
                 motion, isCopy, healsGround, land);
     }
 
+    /** Whether both choose the same blocks. Who sees them and what is still to do with them does not matter. */
+    public boolean isWhere(Project other) {
+        return dimension.equals(other.dimension) && kind == other.kind && points.equals(other.points)
+                && height.equals(other.height) && added.equals(other.added) && removed.equals(other.removed);
+    }
+
+    /** With the same blocks as another one, and the same thing to do with them. */
+    public Project movedTo(Project other) {
+        return this.withPoints(other.points).withHeight(other.height).withExceptions(other.added, other.removed)
+                .withLand(other.land).withMotion(other.motion, other.isCopy);
+    }
+
     public Project withLand(Map<String, Runs> land) {
         return new Project(name, owner, ownerName, guests, dimension, kind, points, height, ignored, added, removed,
                 motion, isCopy, healsGround, land);

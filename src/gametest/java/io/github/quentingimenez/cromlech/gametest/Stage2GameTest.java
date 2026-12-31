@@ -291,9 +291,14 @@ public class Stage2GameTest {
         helper.assertBlockPresent(Blocks.OAK_PLANKS, ONE.offset(1, 1, 2));
         helper.assertBlockPresent(Blocks.AIR, leaf.south(2));
         done(viewer, Order.Kind.UNDO);
-        viewer.edit(Edit.resetMotion());
+        // The second move is there again, still to do: the frame follows all the same. A guest stays invited
+        Viewer guest = Viewer.builder(helper);
+        viewer.edit(Edit.invite(guest.player.nameAndId()));
         done(viewer, Order.Kind.UNDO);
-        helper.assertTrue(project(viewer).equals(before), "The project did not come back: " + project(viewer));
+        helper.assertTrue(project(viewer).equals(before.withGuests(project(viewer).guests())),
+                "The project did not come back: " + project(viewer));
+        helper.assertTrue(project(viewer).isSeenBy(guest.player.getUUID()), "The guest is forgotten");
+        Viewer.leave(guest);
 
         // What is built there since belongs to the building
         done(viewer, Order.Kind.REDO);
