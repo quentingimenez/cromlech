@@ -262,4 +262,28 @@ public class StillGameTest {
         return decoration.data().getListOrEmpty("Items").compoundStream().mapToInt(item -> item.getIntOr("count", 0))
                 .sum();
     }
+
+    /** On top of a cellar, there is the ground. */
+    @GameTest(maxTicks = 8000)
+    public void whoeverArrivesInsideIsNotBuried(GameTestHelper helper) {
+        Site site = new Site(helper);
+        AtomicReference<Viewer> guest = new AtomicReference<>();
+        site.then(() -> {
+            for (BlockPos pos : BlockPos.betweenClosed(6, SIDE + 1, 6, 14, SIDE + 7, 14))
+                site.set(pos, Blocks.STONE.defaultBlockState());
+        });
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            guest.set(Viewer.visitor(helper, GameType.SURVIVAL));
+            guest.get().standAt(Vec3.atBottomCenterOf(site.at(new BlockPos(10, 1, 10))));
+        });
+        site.sequence.thenIdle(3);
+        site.then(() -> {
+            helper.assertTrue(site.isWriting(), "It is over already");
+            helper.assertTrue(guest.get().player.getY() > site.from.getY() + SIDE, "Still inside");
+            helper.assertTrue(site.level.noCollision(guest.get().player),
+                    "In the ground at " + guest.get().player.position().subtract(Vec3.atLowerCornerOf(site.from)));
+            Viewer.leave(guest.get());
+        });
+        thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
+    }
 }
