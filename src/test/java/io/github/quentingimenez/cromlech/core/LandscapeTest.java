@@ -285,6 +285,75 @@ class LandscapeTest {
         this.assertFlat(0, "In a hall");
     }
 
+    /** The leaves of a tree, or a roof, reach over lower land: nothing was in it there. */
+    @Test
+    void theLandUnderTheEdgeOfATreeStaysAsItIs() {
+        for (int step = 1; step <= 6; step++)
+            for (int bottom = 0; bottom <= 1; bottom++)
+                for (Piece edge : new Piece[]{LEAVES, PLANKS}) {
+                    ground.pieces.clear();
+                    int low = -step;
+                    this.land((x, z) -> x < 3 ? 0 : low);
+                    Set<Cell> tree = new HashSet<>();
+                    for (int x = 0; x < 5; x++)
+                        for (int z = 0; z < 5; z++)
+                            for (int y = bottom; y <= 7; y++) {
+                                tree.add(new Cell(x, y, z));
+                                if (y == 6)
+                                    ground.set(new Cell(x, y, z), edge);
+                            }
+                    for (int y = 1; y < 6; y++)
+                        ground.set(new Cell(1, y, 2), PLANKS);
+                    go(tree, by(0, 100, 0), false);
+                    for (int z = 0; z < 5; z++) {
+                        String where = "A step of " + step + ", from " + bottom + ", under " + edge.name();
+                        assertEquals(low, this.top(3, z), where);
+                        assertEquals(low, this.top(4, z), where);
+                    }
+                }
+    }
+
+    /** A ditch under the leaves, or a sunken way under the edge of a roof. */
+    @Test
+    void aDitchUnderTheEdgeOfATreeStaysOpen() {
+        for (int depth = 1; depth <= 2; depth++) {
+            ground.pieces.clear();
+            int ditch = -depth;
+            this.land((x, z) -> x == 3 && z > 0 && z < 4 ? ditch : 0);
+            Set<Cell> tree = new HashSet<>();
+            for (int x = 0; x < 5; x++)
+                for (int z = 0; z < 5; z++)
+                    for (int y = 1 - depth; y <= 7; y++) {
+                        Cell cell = new Cell(x, y, z);
+                        if (y > 0 || x == 3 && z > 0 && z < 4)
+                            tree.add(cell);
+                        if (y == 6)
+                            ground.set(cell, LEAVES);
+                    }
+            ground.set(new Cell(1, 1, 2), PLANKS);
+            go(tree, by(0, 100, 0), false);
+            for (int z = 1; z < 4; z++)
+                assertEquals(ditch, this.top(3, z), "A ditch of " + depth);
+        }
+    }
+
+    /** A cellar whose floor is not chosen, open to the outside through a hole in the floor over it. */
+    @Test
+    void aShaftUnderTheHouseIsFilled() {
+        this.land((x, z) -> 0);
+        Set<Cell> house = this.house(1, 6);
+        for (int x = 0; x < 5; x++)
+            for (int z = 0; z < 5; z++)
+                for (int y = -4; y <= 0; y++) {
+                    house.add(new Cell(x, y, z));
+                    ground.set(new Cell(x, y, z), Piece.AIR);
+                }
+        ground.set(new Cell(2, 1, 2), Piece.AIR);
+        ground.set(new Cell(0, 2, 2), Piece.AIR);
+        go(house, by(0, 40, 0), false);
+        this.assertFlat(0, "Over a cellar");
+    }
+
     /** Large enough for the middle to be far from all that is known. */
     @Test
     void aLargeHoleIsFilledToo() {

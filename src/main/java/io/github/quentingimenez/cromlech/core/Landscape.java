@@ -94,16 +94,24 @@ public final class Landscape<B> {
             Grid grid = new Grid(hole, AROUND);
             boolean isInside = hole.stream().noneMatch(column -> soil.givesWay(world.apply(column.at(top + 1))));
             @Nullable
-            Surface[] land = this.land(grid, left, bottom, top, isInside);
-            int[] models = grid.nearest(number -> land[number] != null && land[number].isNatural);
+            Surface[] land = this.land(grid, left, taken, bottom, top, isInside);
+            // Under what is left of the hole itself, there is only what goes away
+            int[] models = grid
+                    .nearest(number -> number >= grid.inside() && land[number] != null && land[number].isNatural);
             // Nothing to be seen: under a ship, the sea is too deep
             if (models[0] == Grid.NOTHING)
                 continue;
             double[] heights = Arrays.stream(grid.nearest(number -> land[number] != null))
                     .mapToDouble(number -> land[number].height).toArray();
             grid.smooth(heights, number -> land[number] != null, SMOOTHINGS);
-            for (int number = 0; number < grid.inside(); number++)
-                this.fill(grid.column(number), (int) Math.round(heights[number]), bottom, land[models[number]], isLeft);
+            for (int number = 0; number < grid.inside(); number++) {
+                Column column = grid.column(number);
+                int ground = (int) Math.round(heights[number]);
+                // At the edge of a cliff, it would hang in the air
+                if (this.untouched(column, taken, bottom, top)
+                        .filter(surface -> surface.height < bottom - 1 && surface.cover > ground + WALL).isEmpty())
+                    this.fill(column, ground, bottom, land[models[number]], isLeft);
+            }
         }
         this.flood(selected, isLeft);
     }
@@ -174,38 +182,45 @@ public final class Landscape<B> {
         return under.get(depth);
     }
 
-    /** The land around, where it can be seen: neither under a tree nor under another building. */
-    private @Nullable Surface[] land(Grid grid, Set<Column> left, int bottom, int top, boolean isInside) {
+    /**
+     * The land around, where it can be seen: neither under a tree nor under another building. Also under the edges of
+     * what leaves, where nothing of it was in the land.
+     */
+    private @Nullable Surface[] land(Grid grid, Set<Column> left, Set<Cell> taken, int bottom, int top,
+            boolean isInside) {
         @Nullable
         Surface[] all = new Surface[grid.size()];
-        for (int number = grid.inside(); number < all.length; number++)
-            if (!left.contains(grid.column(number)))
-                all[number] = surfaces.computeIfAbsent(grid.column(number), column -> this.surface(column, bottom, top))
-                        .orElse(null);
+        for (int number = 0; number < all.length; number++)
+            if (number < grid.inside() || !left.contains(grid.column(number)))
+                all[number] = this.untouched(grid.column(number), taken, bottom, top).orElse(null);
         // A room has a floor next to it, at its own level. What is inside the rock has none
-        boolean isInRock = isInside && Arrays.stream(all).noneMatch(
+        boolean isInRock = isInside && Arrays.stream(all, grid.inside(), all.length).noneMatch(
                 surface -> surface != null && !surface.isRock && surface.height >= bottom - 1 && surface.height < top);
-        for (int number = grid.inside(); number < all.length; number++)
+        for (int number = 0; number < all.length; number++)
             if (all[number] != null
                     && (isInRock ? all[number].height < top : all[number].isRock || all[number].height > top + 1))
                 all[number] = null;
         // Under a floor which is as low as the land, there is a cave: one walks on the floor
-        int middle = middle(sure(all));
-        for (int number = grid.inside(); number < all.length; number++)
-            if (all[number] != null && all[number].cover <= middle)
+        int middle = middle(sure(grid, all));
+        for (int number = 0; number < all.length; number++)
+            // The building itself has land under it only where one can stand there
+            if (all[number] != null && all[number].cover <= (number < grid.inside() ? middle + WALL : middle))
                 all[number] = null;
         @Nullable
         Surface[] seen = new Surface[all.length];
-        for (int number = grid.inside(); number < all.length; number++)
+        for (int number = 0; number < all.length; number++)
             // Nobody builds a wall as low as the land: this is the bank of a canal
             if (all[number] != null && (all[number].height <= middle || !this.isWall(number, grid, all)))
                 seen[number] = all[number];
         return hill(grid, seen);
     }
 
-    /** What is under the sky, or under a roof which is high over it: under a floor, it may be a cellar. */
-    private static Set<Surface> sure(@Nullable Surface[] land) {
-        Set<Surface> all = Arrays.stream(land).filter(Objects::nonNull).collect(Collectors.toSet());
+    /**
+     * Around the hole, what is under the sky, or under a roof which is high over it: under a floor, it may be a cellar.
+     */
+    private static Set<Surface> sure(Grid grid, @Nullable Surface[] land) {
+        Set<Surface> all = Arrays.stream(land, grid.inside(), land.length).filter(Objects::nonNull)
+                .collect(Collectors.toSet());
         Set<Surface> open = all.stream().filter(surface -> surface.cover == NO_COVER).collect(Collectors.toSet());
         int floor = middle(open.isEmpty() ? all : open) + WALL;
         Set<Surface> sure = all.stream().filter(surface -> surface.cover > floor).collect(Collectors.toSet());
@@ -222,7 +237,7 @@ public final class Landscape<B> {
      * so is what one walks to under a roof.
      */
     private static @Nullable Surface[] hill(Grid grid, @Nullable Surface[] seen) {
-        Set<Surface> sure = sure(seen);
+        Set<Surface> sure = sure(grid, seen);
         int middle = middle(sure);
         @Nullable
         Surface[] hill = new Surface[seen.length];
@@ -262,6 +277,12 @@ public final class Landscape<B> {
                     .allMatch(next -> next != Grid.NOTHING && all[next] != null && all[next].height > height - WALL))
                 return false;
         return true;
+    }
+
+    /** Nothing where something which leaves was in the land, or lay on it. */
+    private Optional<Surface> untouched(Column column, Set<Cell> taken, int bottom, int top) {
+        return surfaces.computeIfAbsent(column, any -> this.surface(any, bottom, top))
+                .filter(surface -> !taken.contains(surface.cell()) && !taken.contains(column.at(surface.height + 1)));
     }
 
     private Optional<Surface> surface(Column column, int bottom, int top) {
