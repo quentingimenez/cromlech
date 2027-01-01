@@ -162,6 +162,7 @@ All of them start with `/cromlech`.
 |:--|:--|:--|
 | `cromlech:use` | Operators of level 2 | Preparing projects: the world does not change |
 | `cromlech:apply` | Operators of level 2 | Applying them, and undoing |
+| `cromlech:copy` | Operators of level 2 | Applying a copy, or doing it again: `cromlech:apply` alone only moves |
 | `cromlech:manage` | Operators of level 3 | Doing all of it with the projects of the others |
 
 Looking at a project somebody shares with you needs no permission.

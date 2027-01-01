@@ -16,4 +16,8 @@ import org.jetbrains.annotations.Nullable;
  *            what to undo or to do again
  */
 record Request(Order.Kind kind, ServerLevel level, Project project, @Nullable Entry entry) {
+    /** Whether more things exist afterwards. To undo a copy takes it away. */
+    boolean isCopy() {
+        return kind != Order.Kind.UNDO && project.isCopy();
+    }
 }

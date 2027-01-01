@@ -74,6 +74,7 @@ public class ApplyGameTest {
     private static final BlockPos TORCH = new BlockPos(1, 2, 3);
     private static final BlockPos STAND = new BlockPos(1, 1, 4);
     private static final int BY = 4;
+    static final String COPY = "cromlech:copy";
 
     private static Viewer prepare(GameTestHelper helper) {
         helper.setBlock(WALL.below(), Blocks.STONE);
@@ -603,6 +604,108 @@ public class ApplyGameTest {
         assertBarrel(helper);
         viewer.op();
         Viewer.leave(viewer, other);
+        helper.succeed();
+    }
+
+    private static Viewer prepareCopy(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.edit(Edit.resetMotion());
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), true));
+        return viewer;
+    }
+
+    private static void assertCopied(GameTestHelper helper) {
+        for (BlockPos pos : List.of(WALL, WALL.east(BY)))
+            helper.assertBlockPresent(Blocks.STONE, pos);
+    }
+
+    /** What exists twice is more than what moves: undoing it takes it away, and doing it again does not. */
+    @GameTest
+    public void copyingNeedsItsOwnPermission(GameTestHelper helper) {
+        Viewer viewer = prepareCopy(helper);
+        viewer.decide(COPY, false);
+        viewer.cannot("copy_not_allowed", () -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        assertMoved(helper, false, 3);
+        viewer.decide(COPY, true);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        assertCopied(helper);
+        viewer.decide(COPY, false);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        assertMoved(helper, false, 3);
+        for (Integer one : Arrays.asList(null, number))
+            viewer.cannot("copy_not_allowed", () -> works(viewer).request(viewer.player, Order.Kind.REDO, one));
+        assertMoved(helper, false, 3);
+        viewer.decide(COPY, true);
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        assertCopied(helper);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** Somebody who is no operator, and got the other permissions one by one. */
+    @GameTest
+    public void applyIsEnoughToMoveAndNotToCopy(GameTestHelper helper) {
+        Viewer viewer = prepareCopy(helper);
+        viewer.deop();
+        viewer.decide("cromlech:use", true);
+        viewer.decide("cromlech:apply", true);
+        List<String> told = viewer.types("cromlech apply");
+        helper.assertTrue(told.equals(List.of("cromlech.refusal.copy_not_allowed")), "Told " + told);
+        assertMoved(helper, false, 3);
+        viewer.edit(Edit.move(BlockPos.ZERO, false));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        assertMoved(helper, true, 3);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        request(viewer, Order.Kind.REDO, Works.Outcome.DONE);
+        assertMoved(helper, true, 3);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void copyingIsCheckedAgainWhenItIsConfirmed(GameTestHelper helper) {
+        Viewer viewer = prepareCopy(helper);
+        fill(helper, CHEST.east(BY), Blocks.BARREL, 9);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED);
+        viewer.decide(COPY, false);
+        viewer.cannot("copy_not_allowed", () -> works(viewer).confirm(viewer.player));
+        assertBarrel(helper);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void copyingIsCheckedAgainAfterWaiting(GameTestHelper helper) {
+        Viewer viewer = prepareCopy(helper);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(CHEST.east(BY).above())));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.WAITING);
+        viewer.decide(COPY, false);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        helper.runAfterDelay(5, () -> {
+            assertMoved(helper, false, 3);
+            helper.assertTrue(viewer.told().contains("cromlech.refusal.copy_not_allowed"), "Told " + viewer.told());
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    /** Told before anything is asked for, and only to those who could apply it otherwise. */
+    @GameTest
+    public void theReportTellsThatCopyingIsNotAllowed(GameTestHelper helper) {
+        Viewer viewer = prepareCopy(helper);
+        viewer.decide(COPY, false);
+        viewer.types("cromlech report");
+        helper.assertTrue(viewer.reads().contains("cromlech.refusal.copy_not_allowed"), "Reads " + viewer.reads());
+        helper.assertFalse(works(viewer).isAsked(viewer.player), "It can be confirmed");
+        viewer.decide("cromlech:apply", false);
+        viewer.types("cromlech report");
+        helper.assertFalse(viewer.reads().contains("cromlech.refusal.copy_not_allowed"), "Reads " + viewer.reads());
+        viewer.decide("cromlech:apply", true);
+        viewer.edit(Edit.move(BlockPos.ZERO, false));
+        viewer.types("cromlech report");
+        helper.assertFalse(viewer.reads().contains("cromlech.refusal.copy_not_allowed"), "Reads " + viewer.reads());
+        helper.assertTrue(works(viewer).isAsked(viewer.player), "A move cannot be confirmed");
+        Viewer.leave(viewer);
         helper.succeed();
     }
 

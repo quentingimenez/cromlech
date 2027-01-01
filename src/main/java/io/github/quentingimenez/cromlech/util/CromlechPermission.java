@@ -17,6 +17,8 @@ public enum CromlechPermission {
     USE("use", PermissionLevel.GAMEMASTERS),
     /** Change the world with a project, and undo it. */
     APPLY("apply", PermissionLevel.GAMEMASTERS),
+    /** Change the world with a copy, which makes more of what is there. The other one is needed too. */
+    COPY("copy", PermissionLevel.GAMEMASTERS),
     /** Do all of it with the projects of the others. */
     MANAGE("manage", PermissionLevel.ADMINS);
 

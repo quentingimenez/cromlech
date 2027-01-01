@@ -22,10 +22,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.networking.v1.context.PacketContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionContext;
+import net.fabricmc.fabric.api.permission.v1.PermissionEvents;
+import net.fabricmc.fabric.api.permission.v1.PermissionNode;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -73,6 +77,18 @@ import org.joml.Vector3fc;
 public final class Viewer {
     private static final int FIRST_HOTBAR_SLOT = 36;
     private static int count = 0;
+    /** What a permission mod would decide, by player and by the name of the permission. */
+    private static final Map<UUID, Map<String, Boolean>> DECIDED = new ConcurrentHashMap<>();
+
+    static {
+        PermissionEvents.ON_REQUEST.register(new PermissionEvents.OnRequest() {
+            @Override
+            public <T> @Nullable T handlePermissionRequest(PermissionContext context, PermissionNode<T> node) {
+                Boolean decided = DECIDED.getOrDefault(context.uuid(), Map.of()).get(node.key().toString());
+                return decided == null ? null : node.cast(decided);
+            }
+        });
+    }
 
     public final ServerPlayer player;
     public final GameTestHelper helper;
@@ -165,6 +181,11 @@ public final class Viewer {
         helper.getLevel().getServer().getPlayerList().deop(player.nameAndId());
     }
 
+    /** As a permission mod does, whatever the level of the player. */
+    public void decide(String permission, boolean isAllowed) {
+        DECIDED.computeIfAbsent(player.getUUID(), any -> new ConcurrentHashMap<>()).put(permission, isAllowed);
+    }
+
     /** Ends the test and leaves nothing behind. */
     public static void leave(Viewer... viewers) {
         for (Viewer viewer : viewers) {
@@ -173,6 +194,7 @@ public final class Viewer {
                 if (project.owner().equals(viewer.player.getUUID()))
                     workshop.store().remove(project.name());
             viewer.deop();
+            DECIDED.remove(viewer.player.getUUID());
             viewer.helper.getLevel().getServer().getPlayerList().remove(viewer.player);
         }
     }

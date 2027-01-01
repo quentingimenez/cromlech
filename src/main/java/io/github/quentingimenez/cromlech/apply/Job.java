@@ -195,6 +195,7 @@ final class Job {
                 throw new Refusal("changed_while_waiting");
             works.checkMayApply(asking);
             works.checkMay(asking, request.project(), request.entry());
+            Works.checkMayCopy(asking, request);
             if (goal == Goal.CARRY_OUT_AFTER_WAITING && !studied.isAsTold())
                 throw new Refusal("changed_while_waiting");
             if (!studied.isAsShown())

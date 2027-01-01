@@ -839,6 +839,82 @@ public class LargeGameTest {
         }).thenEnd();
     }
 
+    /** Worked out for a while, and done again later: the permission may be gone each time. */
+    @GameTest(maxTicks = 8000)
+    public void aLargeCopyNeedsItsOwnPermission(GameTestHelper helper) {
+        Site site = new Site(helper);
+        Viewer viewer = site.viewer;
+        site.then(() -> {
+            // With the air above it: less than this is undone and done again in one tick
+            viewer.edit(Edit.addPoint(site.at(new BlockPos(0, SIDE + ROOM, 0)), site.level.dimension()));
+            viewer.edit(Edit.move(BY, true));
+            viewer.decide(ApplyGameTest.COPY, false);
+            viewer.cannot("copy_not_allowed", () -> site.works().request(viewer.player, Order.Kind.APPLY, null));
+            helper.assertFalse(site.works().isBusy(viewer.player), "Worked out for nothing");
+            viewer.decide(ApplyGameTest.COPY, true);
+            viewer.can(() -> site.works().request(viewer.player, Order.Kind.APPLY, null));
+            viewer.decide(ApplyGameTest.COPY, false);
+        }).thenWait("work", () -> !site.works().isBusy(viewer.player)).then(() -> {
+            site.isMoved(false);
+            toldNotToCopy(site);
+            helper.assertFalse(Frozen.holds(site.level, site.from.offset(BY)), "Still frozen");
+            viewer.decide(ApplyGameTest.COPY, true);
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            helper.assertTrue(site.isWhole(BlockPos.ZERO) && site.isWhole(BY), "Not copied: " + viewer.told());
+            viewer.decide(ApplyGameTest.COPY, false);
+        }).thenRequest(Order.Kind.UNDO).then(() -> {
+            site.isMoved(false);
+            viewer.forgetPackets();
+            viewer.decide(ApplyGameTest.COPY, true);
+            helper.assertTrue(viewer.can(() -> site.works().request(viewer.player, Order.Kind.REDO, null))
+                    .outcome() == Works.Outcome.STARTED, "Done at once");
+            viewer.decide(ApplyGameTest.COPY, false);
+        }).thenWait("work", () -> !site.works().isBusy(viewer.player)).then(() -> {
+            site.isMoved(false);
+            toldNotToCopy(site);
+        }).thenEnd();
+    }
+
+    @GameTest(maxTicks = 8000)
+    public void aLargeCopyWhichWaitsNeedsItsPermissionStill(GameTestHelper helper) {
+        Site site = new Site(helper);
+        Viewer viewer = site.viewer;
+        AtomicReference<Viewer> guest = new AtomicReference<>();
+        site.then(() -> {
+            guest.set(Viewer.visitor(helper, GameType.SURVIVAL));
+            guest.get().standAt(Vec3.atBottomCenterOf(site.at(new BlockPos(10, 1, 10)).offset(BY)));
+            viewer.edit(Edit.move(BY, true));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            site.isMoved(false);
+            helper.assertTrue(guest.get().told().contains("cromlech.work.step_out"), "It does not wait");
+            viewer.decide(ApplyGameTest.COPY, false);
+            guest.get().standAt(Vec3.atBottomCenterOf(site.at(new BlockPos(-4, 1, 0))));
+        }).thenWait("refusal", () -> viewer.told().contains("cromlech.refusal.copy_not_allowed")).then(() -> {
+            site.isMoved(false);
+            helper.assertFalse(site.works().isBusy(viewer.player), "Still there");
+            Viewer.leave(guest.get());
+        }).thenEnd();
+    }
+
+    @GameTest(maxTicks = 4000)
+    public void aLargeReportTellsThatCopyingIsNotAllowed(GameTestHelper helper) {
+        Site site = new Site(helper);
+        Viewer viewer = site.viewer;
+        site.then(() -> {
+            viewer.edit(Edit.move(BY, true));
+            viewer.decide(ApplyGameTest.COPY, false);
+            helper.assertTrue(viewer.can(() -> site.works().look(viewer.player)) == null, "Told at once");
+        }).thenWait("report", () -> !site.works().isBusy(viewer.player)).then(() -> {
+            helper.assertTrue(viewer.reads().contains("cromlech.refusal.copy_not_allowed"), "Reads " + viewer.reads());
+            helper.assertFalse(site.works().isAsked(viewer.player), "It can be confirmed");
+        }).thenEnd();
+    }
+
+    private static void toldNotToCopy(Site site) {
+        site.helper.assertTrue(site.viewer.told().contains("cromlech.refusal.copy_not_allowed"),
+                "Told: " + site.viewer.told());
+    }
+
     // --- When it is cut
 
     /** The server is killed after some blocks: the next start writes them all, whatever the disk has. */
