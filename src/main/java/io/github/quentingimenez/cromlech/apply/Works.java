@@ -252,8 +252,10 @@ public final class Works {
         Order order = checked.order();
         if (!actor.canApply())
             return checked;
-        if (order.before().isCopy() && !actor.canCopy())
+        if (order.before().isCopy() && !actor.canCopy()) {
+            asked.remove(player.getUUID());
             return new Checked(order, copyNotAllowed());
+        }
         asked.put(player.getUUID(), order);
         return checked;
     }
@@ -528,6 +530,8 @@ public final class Works {
             this.checkMayApply(player);
             Request request = this.ask(player, order.kind(),
                     order.kind() == Order.Kind.APPLY ? null : (Integer) order.number());
+            if (!request.project().equals(order.before()))
+                throw new Refusal("changed_while_waiting");
             checkMayCopy(player, request);
             Order now;
             try {

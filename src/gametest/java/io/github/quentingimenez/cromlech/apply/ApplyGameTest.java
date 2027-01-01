@@ -689,6 +689,24 @@ public class ApplyGameTest {
         });
     }
 
+    /** It is not the copy which was asked for. */
+    @GameTest
+    public void aMoveWhichBecameACopyWhileWaitingIsNotDone(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        viewer.decide(COPY, false);
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(CHEST.above())));
+        request(viewer, Order.Kind.APPLY, Works.Outcome.WAITING);
+        viewer.edit(Edit.move(BlockPos.ZERO, true));
+        viewer.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        helper.runAfterDelay(5, () -> {
+            assertMoved(helper, false, 3);
+            List<String> told = viewer.chat();
+            helper.assertTrue(told.equals(List.of("cromlech.refusal.changed_while_waiting")), "Told " + told);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
     /** Told before anything is asked for, and only to those who could apply it otherwise. */
     @GameTest
     public void theReportTellsThatCopyingIsNotAllowed(GameTestHelper helper) {
@@ -705,6 +723,10 @@ public class ApplyGameTest {
         viewer.types("cromlech report");
         helper.assertFalse(viewer.reads().contains("cromlech.refusal.copy_not_allowed"), "Reads " + viewer.reads());
         helper.assertTrue(works(viewer).isAsked(viewer.player), "A move cannot be confirmed");
+        // The last window is the one which counts
+        viewer.edit(Edit.move(BlockPos.ZERO, true));
+        viewer.types("cromlech report");
+        helper.assertFalse(works(viewer).isAsked(viewer.player), "The question before can still be answered");
         Viewer.leave(viewer);
         helper.succeed();
     }
