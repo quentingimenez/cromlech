@@ -28,7 +28,7 @@ chest and walk in meanwhile, then undo.
 - The outlines "before" and "after", each on or off and with its own color among 16, kept for each player. The command
   `outline` already does it.
 - Turn and mirror from the menu.
-- To decide: whoever may apply can also copy command blocks. Should that need another permission?
+- A permission of its own to copy command blocks. To move them, `apply` stays enough.
 
 ### Access for an AI
 
@@ -47,8 +47,8 @@ The mod is complete without it, and nothing in the menus depends on it.
 ### First release
 
 - A full trial on a copy of a real server, then on the server itself.
-- To decide: making the repository public, publishing on Modrinth, a check which starts the published jar, and checksums
-  of the dependencies in Gradle.
+- To decide: publishing on Modrinth, a check which starts the published jar, and checksums of the dependencies in
+  Gradle.
 
 ### Later
 
@@ -65,6 +65,7 @@ Proposals with comments and votes, brushes, paths, free shapes, finding a buildi
 - **A copy arrives empty**, or items would exist twice.
 - **Nothing goes in the chat which a window can show**, and an old message must not start anything again.
 - **The players need no mod.** Everything goes through what the game already understands.
+- **The repository is public.**
 
 ## How the work is done
 
