@@ -1318,7 +1318,8 @@ public class ApplyGameTest {
         viewer.clicks("gui.cancel");
         visitor.forgetPackets();
         viewer.forgetPackets();
-        helper.runAfterDelay(90, () -> {
+        // Twice the time between two reminders: exactly two of them, whenever it starts
+        helper.runAfterDelay(80, () -> {
             helper.assertTrue(viewer.told().equals(List.of("cromlech.work.waiting", "cromlech.work.waiting")),
                     "Told: " + viewer.told());
             helper.assertTrue(visitor.told().equals(List.of("cromlech.work.step_out", "cromlech.work.step_out")),
