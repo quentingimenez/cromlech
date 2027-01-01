@@ -8,12 +8,15 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
 import io.github.quentingimenez.cromlech.core.Changes;
+import io.github.quentingimenez.cromlech.core.Hops;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Spot;
+import io.github.quentingimenez.cromlech.core.Trail;
 import io.github.quentingimenez.cromlech.gametest.Viewer;
 import io.github.quentingimenez.cromlech.operation.Edit;
 import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Refusal;
+import io.github.quentingimenez.cromlech.operation.TooLarge;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.project.Project;
@@ -25,6 +28,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.AbstractSet;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -36,9 +40,11 @@ import java.util.Set;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
@@ -50,6 +56,8 @@ import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.decoration.painting.Painting;
 import net.minecraft.world.entity.decoration.painting.PaintingVariants;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
@@ -60,7 +68,12 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
 import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.ComparatorBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.block.state.properties.SlabType;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -908,14 +921,21 @@ public class ApplyGameTest {
         helper.setBlock(WALL.east(MIDDLE), Blocks.AIR);
         ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
         viewer.types("cromlech confirm");
-        helper.assertTrue(viewer.reads().contains("cromlech.report.changed_since"), "Reads " + viewer.reads());
+        helper.assertTrue(viewer.reads().contains("cromlech.report.missing"), "Reads " + viewer.reads());
         helper.runAfterDelay(3, () -> {
             helper.assertFalse(isUndone(viewer, both.getLast()), "It did not wait for the answer");
             viewer.clicks("cromlech.work.yes");
+            viewer.forgetPackets();
         });
-        helper.runAfterDelay(8, () -> {
+        helper.runAfterDelay(6, () -> {
+            helper.assertTrue(isUndone(viewer, both.getLast()) && !isUndone(viewer, both.getFirst()), "Not one by one");
+            helper.assertTrue(viewer.reads().contains("cromlech.report.missing"), "Reads " + viewer.reads());
+            viewer.clicks("cromlech.work.yes");
+        });
+        helper.runAfterDelay(11, () -> {
             assertOnlyAt(helper, 0);
-            helper.assertBlockPresent(Blocks.STONE, WALL);
+            // It was taken away: it does not come back from nowhere
+            helper.assertBlockPresent(Blocks.AIR, WALL);
             Viewer.leave(viewer);
             helper.succeed();
         });
@@ -1085,7 +1105,7 @@ public class ApplyGameTest {
         helper.succeed();
     }
 
-    /** Somebody undid the first move without the second one, which was not theirs: there are two buildings then. */
+    /** Somebody undid the first move without the second one, which was not theirs: the building stays where it is. */
     @GameTest(maxTicks = 200)
     public void oneChangeMayGoBackAndForth(GameTestHelper helper) {
         Viewer viewer = prepare(helper);
@@ -1097,26 +1117,21 @@ public class ApplyGameTest {
         viewer.can(() -> works(viewer).request(viewer.player, Order.Kind.UNDO, first));
         viewer.can(() -> works(viewer).confirm(viewer.player));
         helper.assertTrue(isUndone(viewer, first) && isUndone(viewer, third) && !isUndone(viewer, second), "Not so");
+        assertOnlyAt(helper, MIDDLE);
         viewer.decide("cromlech:manage", true);
         List<Order.Kind> kinds = ask(viewer, Order.Kind.REDO, third, List.of(second, first, second, third)).chain()
                 .stream().map(Works.Step::kind).toList();
         helper.assertTrue(kinds.equals(List.of(Order.Kind.UNDO, Order.Kind.REDO, Order.Kind.REDO, Order.Kind.REDO)),
                 "To do: " + kinds);
         viewer.types("cromlech redo " + third);
-        Set<String> warned = new HashSet<>();
         helper.onEachTick(() -> {
             if (!isUndone(viewer, third)) {
                 helper.assertFalse(isUndone(viewer, first) || isUndone(viewer, second), "Left out");
-                for (int place : new int[]{0, MIDDLE, BY})
-                    helper.assertBlockPresent(place == BY ? Blocks.STONE : Blocks.AIR, WALL.east(place));
-                // Two chests came to the same place: the one which was put back was empty
-                helper.assertTrue(warned.contains("cromlech.report.lost"), "Only warned of " + warned);
+                assertOnlyAt(helper, BY);
                 Viewer.leave(viewer, other);
                 helper.succeed();
-            } else if (works(viewer).isAsked(viewer.player)) {
-                warned.addAll(viewer.reads());
+            } else if (works(viewer).isAsked(viewer.player))
                 viewer.types("cromlech confirm");
-            }
         });
     }
 
@@ -1177,7 +1192,7 @@ public class ApplyGameTest {
         viewer.decide("cromlech:manage", false);
         Works.Answer alone = viewer.can(() -> works(viewer).request(viewer.player, Order.Kind.UNDO, mine));
         helper.assertTrue(alone.outcome() == Works.Outcome.ASKED && alone.chain().isEmpty()
-                && !alone.order().report().changedSince().isEmpty(), "Alone: " + alone);
+                && !alone.order().report().missing().isEmpty(), "Alone: " + alone);
         helper.assertFalse(isUndone(viewer, told.getFirst()), "Undone: " + theirs);
         Viewer.leave(viewer, other);
         helper.succeed();
@@ -1192,7 +1207,7 @@ public class ApplyGameTest {
         Project there = viewer.can(() -> viewer.workshop().create(viewer.actor(), null, Level.NETHER));
         int number = history.nextNumber();
         history.put(new Entry(number, history.nextStep(), here.owner(), here.ownerName(), 7, false, here.dataVersion(),
-                there, there, here.size(), here.place(), List.of()));
+                there, there, here.size(), here.place(), List.of(), List.of()));
         viewer.can(() -> viewer.workshop().open(viewer.actor(), here.after().name()));
         ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
         viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
@@ -1206,6 +1221,411 @@ public class ApplyGameTest {
         int instead = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
         helper.assertTrue(history.get(instead).over().equals(over), "Over " + history.get(instead).over());
         ask(viewer, Order.Kind.REDO, last, List.of(instead, last));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    // --- Nothing exists twice
+
+    /** What the player is asked about, they agree with. */
+    private static Order goBack(Viewer viewer, Order.Kind kind, int number) {
+        Works.Answer answer = viewer.can(() -> works(viewer).request(viewer.player, kind, number));
+        if (answer.outcome() == Works.Outcome.ASKED)
+            answer = viewer.can(() -> works(viewer).confirm(viewer.player));
+        viewer.helper.assertTrue(answer.outcome() == Works.Outcome.DONE, kind + " is " + answer);
+        return answer.order();
+    }
+
+    /** How many of them are on the ground. */
+    private static int dropped(GameTestHelper helper, Item item) {
+        return around(helper, ItemEntity.class).stream().map(ItemEntity::getItem).filter(stack -> stack.is(item))
+                .mapToInt(ItemStack::getCount).sum();
+    }
+
+    private static int count(GameTestHelper helper, Block block) {
+        int count = 0;
+        for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, 8, 8, 8))
+            if (helper.getBlockState(pos).is(block))
+                count++;
+        return count;
+    }
+
+    /** Two players, and no right to manage: the one who undoes the first move does not get a second building. */
+    @GameTest
+    public void whatSomebodyElseMovedOnIsNotDoubled(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        ItemFrame frame = new ItemFrame(helper.getLevel(), helper.absolutePos(WALL.above()).north(), Direction.NORTH);
+        frame.setItem(new ItemStack(Items.CLOCK), false);
+        helper.getLevel().addFreshEntity(frame);
+        int mine = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        Viewer other = Viewer.builder(helper);
+        int theirs = move(other, BY, MIDDLE);
+
+        viewer.types("cromlech undo " + mine);
+        helper.assertTrue(viewer.reads().containsAll(List.of("cromlech.report.missing", "cromlech.report.moved_on"))
+                && !viewer.reads().contains("cromlech.report.changed_since"), "Reads " + viewer.reads());
+        Report report = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.UNDO, mine)).report();
+        Entry moved = works(viewer).history().get(theirs);
+        helper.assertTrue(report.missing().size() == 4 && report.movedOn().equals(List.of(new Report.MovedOn(moved, 4)))
+                && moved.ownerName().equals(other.player.getPlainTextName()), "Told " + report);
+        viewer.clicks("cromlech.work.yes");
+        helper.assertTrue(isUndone(viewer, mine) && !isUndone(viewer, theirs), "Not only this one");
+        assertOnlyAt(helper, MIDDLE);
+        assertHangsAt(helper, frame, MIDDLE);
+        for (Order.Kind kind : List.of(Order.Kind.REDO, Order.Kind.UNDO, Order.Kind.REDO)) {
+            goBack(viewer, kind, mine);
+            assertOnlyAt(helper, MIDDLE);
+            assertHangsAt(helper, frame, MIDDLE);
+        }
+        goBack(other, Order.Kind.UNDO, theirs);
+        assertOnlyAt(helper, BY);
+        assertHangsAt(helper, frame, BY);
+        goBack(viewer, Order.Kind.UNDO, mine);
+        assertOnlyAt(helper, BY);
+        around(helper, ItemFrame.class).forEach(Entity::discard);
+        Viewer.leave(viewer, other);
+        helper.succeed();
+    }
+
+    private static void assertHangsAt(GameTestHelper helper, ItemFrame frame, int by) {
+        List<ItemFrame> frames = around(helper, ItemFrame.class);
+        helper.assertTrue(
+                frames.size() == 1 && frames.getFirst().getUUID().equals(frame.getUUID())
+                        && frames.getFirst().getItem().is(Items.CLOCK) && frames.getFirst().survives()
+                        && frames.getFirst().getPos().equals(helper.absolutePos(WALL.above().east(by)).north()),
+                "Not at " + by + ": " + frames);
+    }
+
+    /** What was mined is in the pocket of somebody: the torch, the chest and what it held. */
+    @GameTest
+    public void whatWasMinedIsNotDoubled(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        for (BlockPos pos : List.of(TORCH, CHEST, WALL))
+            helper.getLevel().destroyBlock(helper.absolutePos(pos.east(BY)), true);
+        helper.assertTrue(dropped(helper, Items.DIAMOND) == 3 && dropped(helper, Items.CHEST) == 1
+                && dropped(helper, Items.TORCH) == 1, "Not dropped");
+        for (Order.Kind kind : List.of(Order.Kind.UNDO, Order.Kind.REDO, Order.Kind.UNDO)) {
+            Report report = goBack(viewer, kind, number).report();
+            helper.assertTrue(
+                    report.movedOn().isEmpty()
+                            && report.missing()
+                                    .size() == (kind == Order.Kind.UNDO && report.missing()
+                                            .contains(Content.cell(helper.absolutePos(WALL.east(BY)))) ? 3 : 0),
+                    kind + ": " + report);
+            BlockPos there = WALL.above().east(kind == Order.Kind.UNDO ? 0 : BY);
+            helper.assertBlockPresent(Blocks.STONE, there);
+            // The floor too
+            helper.assertTrue(
+                    count(helper, Blocks.STONE) == 2 && count(helper, Blocks.CHEST) == 0
+                            && count(helper, Blocks.WALL_TORCH) == 0 && dropped(helper, Items.DIAMOND) == 3,
+                    kind + ": something came back");
+        }
+        around(helper, ItemEntity.class).forEach(Entity::discard);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** What was there was destroyed once: it comes back once. */
+    @GameTest
+    public void aChestWhichWasCoveredComesBackOnce(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        fill(helper, CHEST.east(BY), Blocks.CHEST, 5);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED);
+        int number = viewer.can(() -> works(viewer).confirm(viewer.player)).order().number();
+        helper.assertTrue(diamonds(helper, CHEST.east(BY)) == 3 && dropped(helper, Items.DIAMOND) == 0, "Dropped");
+        helper.getLevel().destroyBlock(helper.absolutePos(CHEST.east(BY)), true);
+        goBack(viewer, Order.Kind.UNDO, number);
+        helper.assertTrue(diamonds(helper, CHEST.east(BY)) == 5 && diamonds(helper, CHEST) == -1,
+                "Not the covered one");
+        helper.getLevel().destroyBlock(helper.absolutePos(CHEST.east(BY)), true);
+        for (Order.Kind kind : List.of(Order.Kind.REDO, Order.Kind.UNDO)) {
+            goBack(viewer, kind, number);
+            helper.assertTrue(count(helper, Blocks.CHEST) == 0 && dropped(helper, Items.DIAMOND) == 8
+                    && dropped(helper, Items.CHEST) == 2, kind + ": it came back again");
+        }
+        around(helper, ItemEntity.class).forEach(Entity::discard);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** A machine may have pushed a block into the next chunk: it is taken from there, and the disk has to know. */
+    @GameTest
+    public void eachChunkWhichIsWrittenIsTouched(GameTestHelper helper) {
+        Content stone = new Content(Blocks.STONE.defaultBlockState(), null);
+        Change<Content> gone = new Change<>(stone, new Content(Blocks.AIR.defaultBlockState(), null), null);
+        ChangeSet<Content> back = new ChangeSet<>(Map.of(new Cell(0, 0, 0), gone));
+        Changes<Content> changes = new Changes<>(Map.of(new Cell(16, 0, 0), gone));
+        Changes<Content> same = new Changes<>(Map.of(new Cell(0, 0, 16), new Change<>(stone, stone, Cell.ZERO)));
+        Set<ChunkPos> chunks = Touched.of(back, new ChangeSet<>(changes, same)).chunks();
+        helper.assertTrue(chunks.equals(Set.of(new ChunkPos(0, 0), new ChunkPos(1, 0), new ChunkPos(0, 1))),
+                "Chunks: " + chunks);
+        helper.succeed();
+    }
+
+    /** One block may be several items, or hold something which is none of its items. */
+    @GameTest
+    public void onlyAsManyComeBackAsThereAre(GameTestHelper helper) {
+        BlockState slab = Blocks.STONE_SLAB.defaultBlockState();
+        BlockState candles = Blocks.CANDLE.defaultBlockState();
+        BlockState snow = Blocks.SNOW.defaultBlockState();
+        BlockState lichen = Blocks.GLOW_LICHEN.defaultBlockState().setValue(BlockStateProperties.DOWN, true);
+        BlockState cauldron = Blocks.WATER_CAULDRON.defaultBlockState();
+        BlockState fence = Blocks.OAK_FENCE.defaultBlockState();
+        // What was moved, and what somebody made of it
+        List<List<BlockState>> all = List.of(
+                List.of(slab.setValue(BlockStateProperties.SLAB_TYPE, SlabType.DOUBLE),
+                        slab.setValue(BlockStateProperties.SLAB_TYPE, SlabType.BOTTOM)),
+                List.of(slab, slab.setValue(BlockStateProperties.SLAB_TYPE, SlabType.DOUBLE)),
+                List.of(candles.setValue(BlockStateProperties.CANDLES, 4), candles),
+                List.of(Blocks.SEA_PICKLE.defaultBlockState().setValue(BlockStateProperties.PICKLES, 3),
+                        Blocks.SEA_PICKLE.defaultBlockState()),
+                List.of(Blocks.TURTLE_EGG.defaultBlockState().setValue(BlockStateProperties.EGGS, 4),
+                        Blocks.TURTLE_EGG.defaultBlockState()),
+                List.of(snow.setValue(BlockStateProperties.LAYERS, 8), snow),
+                List.of(Blocks.POTTED_POPPY.defaultBlockState(), Blocks.FLOWER_POT.defaultBlockState()),
+                List.of(cauldron.setValue(BlockStateProperties.LEVEL_CAULDRON, 3), Blocks.CAULDRON.defaultBlockState()),
+                List.of(Blocks.LAVA_CAULDRON.defaultBlockState(), Blocks.CAULDRON.defaultBlockState()),
+                List.of(Blocks.COMPOSTER.defaultBlockState().setValue(BlockStateProperties.LEVEL_COMPOSTER, 8),
+                        Blocks.COMPOSTER.defaultBlockState()),
+                List.of(lichen.setValue(BlockStateProperties.NORTH, true), lichen),
+                List.of(lichen, lichen.setValue(BlockStateProperties.NORTH, true)),
+                List.of(lichen.setValue(BlockStateProperties.NORTH, true),
+                        lichen.setValue(BlockStateProperties.NORTH, true).setValue(BlockStateProperties.DOWN, false)),
+                List.of(fence.setValue(BlockStateProperties.WATERLOGGED, true), fence),
+                List.of(Blocks.SWEET_BERRY_BUSH.defaultBlockState().setValue(BlockStateProperties.AGE_3, 3),
+                        Blocks.SWEET_BERRY_BUSH.defaultBlockState()),
+                List.of(Blocks.END_PORTAL_FRAME.defaultBlockState().setValue(BlockStateProperties.EYE, true),
+                        Blocks.END_PORTAL_FRAME.defaultBlockState()),
+                List.of(Blocks.RESPAWN_ANCHOR.defaultBlockState().setValue(BlockStateProperties.RESPAWN_ANCHOR_CHARGES,
+                        4), Blocks.RESPAWN_ANCHOR.defaultBlockState()),
+                // As it is now, and not a new one
+                List.of(Blocks.COPPER_BLOCK.waxed().unaffected().defaultBlockState(),
+                        Blocks.COPPER_BLOCK.weathering().exposed().defaultBlockState()),
+                // Somebody took it, and put something else there
+                List.of(Blocks.GOLD_BLOCK.defaultBlockState(), Blocks.AIR.defaultBlockState()));
+        ServerLevel level = helper.getLevel();
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
+        BlockPos from = helper.absolutePos(new BlockPos(1, 2, 1));
+        for (List<BlockState> one : all) {
+            level.setBlock(from, one.getFirst(), flags);
+            level.setBlock(from.east(), Blocks.STONE.defaultBlockState(), flags);
+            Viewer viewer = Viewer.builder(helper);
+            viewer.box(new BlockPos(1, 2, 1), new BlockPos(2, 2, 1));
+            viewer.edit(Edit.move(new BlockPos(0, 0, BY), false));
+            int number = goOn(viewer).number();
+            level.setBlock(from.south(BY), one.getLast(), flags);
+            goBack(viewer, Order.Kind.UNDO, number);
+            helper.assertTrue(level.getBlockState(from) == one.getLast(),
+                    one.getLast() + " came back as " + level.getBlockState(from));
+            helper.assertTrue(level.getBlockState(from.south(BY)).isAir(), one.getLast() + " is still there too");
+            level.setBlock(from, Blocks.AIR.defaultBlockState(), flags);
+            level.setBlock(from.east(), Blocks.AIR.defaultBlockState(), flags);
+            Viewer.leave(viewer);
+        }
+        helper.succeed();
+    }
+
+    private static Order goOn(Viewer viewer) {
+        Works.Answer answer = viewer.can(() -> works(viewer).request(viewer.player, Order.Kind.APPLY, null));
+        if (answer.outcome() == Works.Outcome.ASKED)
+            answer = viewer.can(() -> works(viewer).confirm(viewer.player));
+        viewer.helper.assertTrue(answer.outcome() == Works.Outcome.DONE, "Applied: " + answer);
+        return answer.order();
+    }
+
+    /** Half of a door is no door, and half of a double chest is a chest. */
+    @GameTest
+    public void halfOfSomethingIsNotDoubled(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos door = new BlockPos(1, 1, 2);
+        BlockPos bed = new BlockPos(2, 1, 2);
+        BlockPos chest = new BlockPos(1, 1, 5);
+        for (BlockPos pos : BlockPos.betweenClosed(1, 0, 2, 2 + BY, 0, 5))
+            helper.setBlock(pos, Blocks.STONE);
+        int flags = Block.UPDATE_CLIENTS | Block.UPDATE_SKIP_ALL_SIDEEFFECTS;
+        BlockState lower = Blocks.OAK_DOOR.defaultBlockState();
+        BlockState foot = Blocks.BED.red().defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING,
+                Direction.SOUTH);
+        BlockState left = Blocks.CHEST.defaultBlockState().setValue(BlockStateProperties.HORIZONTAL_FACING,
+                Direction.NORTH);
+        for (Map.Entry<BlockPos, BlockState> one : Map.of(door, lower, door.above(),
+                lower.setValue(BlockStateProperties.DOUBLE_BLOCK_HALF, DoubleBlockHalf.UPPER), bed, foot, bed.south(),
+                foot.setValue(BlockStateProperties.BED_PART, BedPart.HEAD), chest,
+                left.setValue(BlockStateProperties.CHEST_TYPE, ChestType.LEFT), chest.east(),
+                left.setValue(BlockStateProperties.CHEST_TYPE, ChestType.RIGHT)).entrySet())
+            level.setBlock(helper.absolutePos(one.getKey()), one.getValue(), flags);
+        helper.getBlockEntity(chest, BaseContainerBlockEntity.class).setItem(0, new ItemStack(Items.DIAMOND, 2));
+        helper.getBlockEntity(chest.east(), BaseContainerBlockEntity.class).setItem(0, new ItemStack(Items.DIAMOND, 7));
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(door, new BlockPos(2, 2, 5));
+        viewer.edit(Edit.move(new BlockPos(BY, 0, 0), false));
+        int number = goOn(viewer).number();
+        for (BlockPos pos : List.of(door, bed.south(), chest))
+            level.destroyBlock(helper.absolutePos(pos.east(BY)), true);
+        helper.assertTrue(
+                helper.getBlockState(chest.east(BY + 1)).getValue(BlockStateProperties.CHEST_TYPE) == ChestType.SINGLE,
+                "Still a half");
+        for (Order.Kind kind : List.of(Order.Kind.UNDO, Order.Kind.REDO, Order.Kind.UNDO)) {
+            goBack(viewer, kind, number);
+            BlockPos there = chest.east(kind == Order.Kind.UNDO ? 1 : 1 + BY);
+            helper.assertTrue(diamonds(helper, there) == 7
+                    && helper.getBlockState(there).getValue(BlockStateProperties.CHEST_TYPE) == ChestType.SINGLE,
+                    kind + ": " + helper.getBlockState(there));
+            int doors = count(helper, Blocks.OAK_DOOR) + dropped(helper, Items.OAK_DOOR);
+            int beds = count(helper, Blocks.BED.red()) + dropped(helper, Items.BED.red());
+            helper.assertTrue(doors == 1 && beds == 1, kind + ": " + doors + " doors and " + beds + " beds");
+            helper.assertTrue(
+                    count(helper, Blocks.CHEST) == 1 && dropped(helper, Items.CHEST) == 1
+                            && dropped(helper, Items.DIAMOND) == 2,
+                    kind + ": " + count(helper, Blocks.CHEST) + " chests, " + dropped(helper, Items.DIAMOND));
+        }
+        around(helper, ItemEntity.class).forEach(Entity::discard);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    // --- Where a block was
+
+    private static List<Trail.Event> events(Viewer viewer, History history) {
+        return new Tracks(history, history.all(), viewer.level().dimension(), Long.MAX_VALUE).events();
+    }
+
+    private static History readAgain(GameTestHelper helper) {
+        return new History(
+                helper.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history"),
+                1000, Long.MAX_VALUE);
+    }
+
+    /** Whatever was asked about it. */
+    private static void carryOut(Viewer viewer, Order.Kind kind, int number) {
+        viewer.can(() -> {
+            works(viewer).carryOut(viewer.player, works(viewer).prepare(viewer.player, kind, number));
+            return null;
+        });
+    }
+
+    /** Two players move a block four times, one after the other: each place is known, also after a restart. */
+    @GameTest
+    public void everyPlaceOfABlockIsKnown(GameTestHelper helper) {
+        helper.setBlock(WALL, Blocks.STONE);
+        List<Viewer> viewers = List.of(Viewer.builder(helper), Viewer.builder(helper));
+        List<Trail.Stop> places = new ArrayList<>(List.of(new Trail.Stop(Content.cell(helper.absolutePos(WALL)), 0)));
+        for (int i = 0; i < 4; i++) {
+            Viewer viewer = viewers.get(i % 2);
+            viewer.box(WALL.east(i), WALL.above().east(i));
+            viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
+            int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+            places.add(new Trail.Stop(Content.cell(helper.absolutePos(WALL.east(i + 1))), number));
+        }
+        assertKnown(helper, viewers.getFirst(), places, Trail.End.THERE);
+        // Undone and done again, one of them while the block is elsewhere
+        carryOut(viewers.get(1), Order.Kind.UNDO, places.get(4).number());
+        carryOut(viewers.get(0), Order.Kind.UNDO, places.get(3).number());
+        carryOut(viewers.get(0), Order.Kind.UNDO, places.get(1).number());
+        helper.assertBlockPresent(Blocks.STONE, WALL.east(2));
+        assertKnown(helper, viewers.getFirst(), places.subList(0, 3), Trail.End.THERE);
+        carryOut(viewers.get(0), Order.Kind.REDO, places.get(1).number());
+        carryOut(viewers.get(0), Order.Kind.REDO, places.get(3).number());
+        carryOut(viewers.get(1), Order.Kind.REDO, places.get(4).number());
+        assertKnown(helper, viewers.getFirst(), places, Trail.End.THERE);
+        viewers.forEach(Viewer::leave);
+        helper.succeed();
+    }
+
+    private static void assertKnown(GameTestHelper helper, Viewer viewer, List<Trail.Stop> places, Trail.End end) {
+        for (History history : List.of(works(viewer).history(), readAgain(helper)))
+            for (Trail.Stop stop : places) {
+                Trail trail = Trail.of(stop.place(), events(viewer, history));
+                helper.assertTrue(trail.places().equals(places) && trail.end() == end,
+                        "From " + stop.place() + ": " + trail + " and not " + places);
+            }
+    }
+
+    /** The first steps are forgotten, and nothing which is known is wrong. */
+    @GameTest
+    public void aChangeWhichGoesBackAndForthStaysSmall(GameTestHelper helper) throws IOException {
+        Viewer viewer = prepare(helper);
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        for (int i = 1; i <= Entry.MOST_STEPS + 4; i++) {
+            carryOut(viewer, i % 2 == 1 ? Order.Kind.UNDO : Order.Kind.REDO, number);
+            Entry entry = works(viewer).history().get(number);
+            helper.assertTrue(entry.steps().size() == (i < Entry.MOST_STEPS + 1 ? i + 1 : Entry.MOST_STEPS)
+                    && entry.knowsItsStart() == i < Entry.MOST_STEPS + 1 && entry.steps().getLast() == entry.step(),
+                    i + ": " + entry.steps());
+        }
+        List<Trail.Event> events = events(viewer, works(viewer).history()).stream()
+                .filter(event -> event.number() == number).toList();
+        Cell wall = Content.cell(helper.absolutePos(WALL));
+        Cell moved = Content.cell(helper.absolutePos(WALL.east(BY)));
+        for (int i = 2; i < events.size(); i++) {
+            Hops hops = events.get(i).hops().get();
+            helper.assertTrue(hops.equals(events.get(i % 2).hops().get()) && !hops.isNothing(), "Step " + i);
+        }
+        Trail trail = Trail.of(isUndone(viewer, number) ? wall : moved, events);
+        helper.assertTrue(trail.start() == Trail.Start.UNKNOWN && trail.end() == Trail.End.THERE, "Is " + trail);
+        helper.assertTrue(works(viewer).history().read(number, helper.getLevel().registryAccess()).extras().past()
+                .size() <= Entry.MOST_STEPS + 1, "The file grows");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The first files tell less, and a broken one tells nothing: both are no error. */
+    @GameTest
+    public void whatAFileDoesNotTellIsNotKnown(GameTestHelper helper) throws IOException, Refusal {
+        Viewer viewer = prepare(helper);
+        int first = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        helper.setBlock(WALL.east(BY), Blocks.AIR);
+        carryOut(viewer, Order.Kind.UNDO, first);
+        HolderLookup.Provider registries = helper.getLevel().registryAccess();
+        Saved saved = works(viewer).history().read(first, registries);
+        Cell there = Content.cell(helper.absolutePos(WALL.above()));
+        Cell before = Content.cell(helper.absolutePos(WALL.above().east(BY)));
+        Path folder = Files.createTempDirectory("cromlech-history");
+        Path file = folder.resolve(first + ".nbt");
+
+        CompoundTag tag = saved.write();
+        NbtIo.writeCompressed(tag, file);
+        History now = new History(folder, KEPT, Long.MAX_VALUE);
+        helper.assertTrue(now.get(first).equals(saved.entry()) && now.get(first).steps().size() == 2, "Steps are lost");
+        helper.assertTrue(
+                now.read(first, registries).changes().equals(saved.changes())
+                        && now.read(first, registries).extras().past().equals(saved.extras().past()),
+                "Not read as written");
+        // The one which was missing did leave its place
+        Trail missing = Trail.of(Content.cell(helper.absolutePos(WALL)), events(viewer, now));
+        helper.assertTrue(missing.places().size() == 2, "Nothing is known of it: " + missing);
+
+        tag.remove("same");
+        tag.getCompoundOrEmpty("entry").remove("earlier");
+        tag.getCompoundOrEmpty("extras").remove("past");
+        NbtIo.writeCompressed(tag, file);
+        History old = new History(folder, KEPT, Long.MAX_VALUE);
+        helper.assertTrue(old.read(first, registries).changes().changes().equals(saved.changes().changes()),
+                "An old file cannot be undone");
+        Trail trail = Trail.of(there, events(viewer, old));
+        helper.assertTrue(
+                trail.places().stream().map(Trail.Stop::place).toList().equals(List.of(before, there))
+                        && trail.start() == Trail.Start.UNKNOWN && trail.end() == Trail.End.THERE,
+                "Known of an old file: " + trail);
+
+        // Too much to read at once: a job does it
+        List<Cell> places = List.of(before);
+        Entry since = old.get(first).flipped(0, 0);
+        Tracks slow = new Tracks(old, old.all(), viewer.level().dimension(), 0);
+        try {
+            slow.movedOn(since, places);
+            helper.fail("All of it was read at once");
+        } catch (TooLarge large) {
+            helper.assertTrue(slow.events().size() == 1, "Not the same changes");
+        }
+        List<Report.MovedOn> movedOn = new Tracks(old, old.all(), viewer.level().dimension(), old.get(first).size())
+                .movedOn(since, places);
+        helper.assertTrue(movedOn.equals(List.of(new Report.MovedOn(old.get(first), 1))), "Moved on: " + movedOn);
+
+        Files.writeString(file, "not an entry");
+        trail = Trail.of(there, events(viewer, old));
+        helper.assertTrue(trail.places().size() == 1 && trail.end() == Trail.End.UNKNOWN, "Of a broken file: " + trail);
         Viewer.leave(viewer);
         helper.succeed();
     }

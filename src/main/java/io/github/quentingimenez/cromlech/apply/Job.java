@@ -171,7 +171,7 @@ final class Job {
     }
 
     private Studied study(Scene scene) throws Refusal {
-        Order order = new Preparation(scene, works.history(), server.registryAccess()).prepare(request,
+        Order order = new Preparation(scene, works.history(), server.registryAccess(), Long.MAX_VALUE).prepare(request,
                 Limits.current().largestSelection());
         return new Studied(Checked.of(order, scene), told != null && order.isAsTold(told),
                 shown == null || shown.isLike(order.changes(), new WorldPalette(request.level()), false));

@@ -54,6 +54,8 @@ public final class Windows {
     private static final int TEXT_WIDTH = 300;
     private static final int BUTTON_WIDTH = 120;
     private static final int LONGEST_HISTORY = 10;
+    /** Those which took the most away. */
+    private static final int MOST_MOVED_ON = 3;
     private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     private Windows() {
@@ -160,6 +162,11 @@ public final class Windows {
         if (!report.changedSince().isEmpty())
             lines.add(
                     warning(text("report.changed_since", report.changedSince().size(), first(report.changedSince()))));
+        if (!report.missing().isEmpty())
+            lines.add(warning(text("report.missing", report.missing().size(), first(report.missing()))));
+        for (Report.MovedOn movedOn : report.movedOn().stream().limit(MOST_MOVED_ON).toList())
+            lines.add(warning(text("report.moved_on", movedOn.count(), movedOn.entry().number(),
+                    movedOn.entry().before().name(), movedOn.entry().ownerName())));
         if (!report.left().isEmpty())
             lines.add(warning(text("report.left", report.left().size(), first(report.left()))));
         return lines;

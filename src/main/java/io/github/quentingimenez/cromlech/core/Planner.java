@@ -3,7 +3,6 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
-import io.github.quentingimenez.cromlech.core.ChangeSet.Change;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -47,18 +46,7 @@ public final class Planner {
             }
             land.holdUp(taken, cell -> motion.apply(cell, pivot));
         }
-        changes.entrySet().removeIf(entry -> {
-            Change<B> change = entry.getValue();
-            // The air of a cave is another one, but nobody sees it
-            if (palette.isAir(change.before()) && palette.isAir(change.after()))
-                return true;
-            // A chest which covers one like it has moved all the same: what is put in it has to come back from there.
-            // So has a repeater: what it is about to do goes along
-            boolean isAnotherChest = change.from() != null && !change.from().equals(entry.getKey())
-                    && palette.canHold(change.after());
-            return change.before().equals(change.after()) && !isAnotherChest;
-        });
-        return new ChangeSet<>(changes);
+        return ChangeSet.of(changes, palette);
     }
 
     /** The blocks and the air of the closed rooms. The air around a building would dig the place where it arrives. */

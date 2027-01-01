@@ -8,8 +8,10 @@ import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.CellSet;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Changes;
+import io.github.quentingimenez.cromlech.core.Hops;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Space;
+import io.github.quentingimenez.cromlech.core.WayBack;
 import io.github.quentingimenez.cromlech.operation.Plan;
 import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Selection;
@@ -44,11 +46,17 @@ final class Preparation {
     private final HolderLookup.Provider registries;
     private final ServerLevel level;
     private final WorldPalette palette;
+    private final long mostToRead;
 
-    Preparation(Scene scene, History history, HolderLookup.Provider registries) {
+    /**
+     * @param mostToRead
+     *            how many blocks of other changes: it is refused as too large when it needs more
+     */
+    Preparation(Scene scene, History history, HolderLookup.Provider registries, long mostToRead) {
         this.scene = scene;
         this.history = history;
         this.registries = registries;
+        this.mostToRead = mostToRead;
         this.level = scene.level();
         this.palette = new WorldPalette(level);
     }
@@ -89,8 +97,8 @@ final class Preparation {
                 return changed.contains(to) ? to : null;
             }).turned(motion);
             return new Order(Order.Kind.APPLY, history.nextNumber(), project, after, level, changes, decorations, space,
-                    new Extras(rooms, Pending.of(level, touched.chunks(), changed), pending, List.of()),
-                    Report.of(level, blocks, decorations, moved, space, List.of(), List.of()), touched);
+                    new Extras(rooms, Pending.of(level, touched.chunks(), changed), pending, List.of(), List.of()),
+                    Report.of(level, blocks, decorations, moved, space, Report.Since.NOTHING), touched);
         });
     }
 
@@ -141,36 +149,50 @@ final class Preparation {
         }
         Extras old = saved.extras() == null ? Extras.NONE : saved.extras();
         this.prepare(saved.changes().changes().keySet());
+        this.prepare(saved.changes().same().keySet());
         this.prepare(old.rooms());
-        ChangeSet<Content> back = saved.changes().undone(palette, scene::read);
-        List<Cell> changedSince = saved.changes().changedSince(palette, scene::read);
-        List<Cell> filled = old.rooms().stream().filter(cell -> !this.isOpen(cell)).toList();
+        WayBack<Content> wayBack = new WayBack<>(saved.changes(), palette, scene::read, old.rooms());
+        ChangeSet<Content> back = wayBack.changes();
+        List<Cell> missing = wayBack.missing();
+        List<Report.MovedOn> movedOn = missing.isEmpty() ? List.of() : this.movedOn(entry, missing);
+        List<Hops.Difference> past = new ArrayList<>();
+        past.add(Hops.Difference.between(Hops.of(saved.changes(), palette), Hops.of(back, palette)));
+        past.addAll(old.past().subList(0, Math.min(old.past().size(), Entry.MOST_STEPS)));
+        // What is only missing is told apart, and what stays where it is needs no warning
+        Set<Cell> gone = new CellSet();
+        gone.addAll(missing);
+        List<Cell> changedSince = saved.changes().changedSince(palette, scene::read).stream().filter(
+                cell -> back.changes().containsKey(cell) && !(gone.contains(cell) && palette.isAir(scene.read(cell))))
+                .toList();
+        List<Cell> filled = old.rooms().stream().filter(cell -> !back.changes().containsKey(cell) && !this.isOpen(cell))
+                .toList();
         Map<Cell, Cell> containers = new HashMap<>();
         back.changes().forEach((cell, change) -> {
             if (change.from() != null && palette.isContainer(change.after()))
                 containers.put(change.from(), cell);
         });
-        Touched touched = Touched.of(back);
+        Touched touched = Touched.of(back, saved.changes());
         Report.Blocks blocks = Report.blocks(scene, back, saved.space());
         return scene.ask(() -> {
             this.checkEntities(touched, saved.decorations());
             // As they are now, and not as they were: the file is what a crash leaves
             List<Decoration> decorations = new ArrayList<>();
-            List<UUID> gone = new ArrayList<>();
-            List<Cell> ridden = new ArrayList<>();
+            List<UUID> goneDecorations = new ArrayList<>();
+            List<Cell> staying = new ArrayList<>();
             for (Decoration decoration : saved.decorations()) {
                 Entity entity = level.getEntity(decoration.id());
+                Decoration undone = decoration.undone();
                 // Not taken away under whoever climbed in since: it stays, as it does when a building moves
-                if (entity != null && (entity.isVehicle() || entity.isPassenger())) {
-                    ridden.add(Content.cell(entity.blockPosition()));
+                if (entity != null && (entity.isVehicle() || entity.isPassenger() || undone.hangsElsewhere(entity))) {
+                    staying.add(Content.cell(entity.blockPosition()));
                     continue;
                 }
                 // It may have rolled far away since
                 if (entity != null)
                     scene.hold(entity.chunkPosition());
-                Decoration there = decoration.undone().now(level);
+                Decoration there = undone.now(level);
                 if (there == null)
-                    gone.add(decoration.id());
+                    goneDecorations.add(decoration.id());
                 else
                     decorations.add(there);
             }
@@ -181,12 +203,19 @@ final class Preparation {
                     moved.add(entity);
             }
             Extras extras = new Extras(old.rooms(), Pending.of(level, touched.chunks(), back.changes().keySet()),
-                    this.pendingBack(containers, old.before()), gone);
-            List<Cell> left = Stream.concat(filled.stream(), ridden.stream()).toList();
+                    this.pendingBack(containers, old.before(), back.changes().keySet()), goneDecorations, past);
+            List<Cell> left = Stream.concat(filled.stream(), staying.stream()).toList();
             return new Order(kind, entry.number(), entry.before(), entry.after(), level, back, decorations,
-                    saved.space(), extras,
-                    Report.of(level, blocks, decorations, moved, saved.space(), changedSince, left), touched);
+                    saved.space(), extras, Report.of(level, blocks, decorations, moved, saved.space(),
+                            new Report.Since(changedSince, missing, movedOn, left)),
+                    touched);
         });
+    }
+
+    /** Somebody else may have moved the building further: it is there, and the player wants to know. */
+    private List<Report.MovedOn> movedOn(Entry entry, List<Cell> missing) throws Refusal {
+        List<Entry> entries = scene.ask(() -> List.copyOf(history.all()));
+        return new Tracks(history, entries, entry.before().dimension(), mostToRead).movedOn(entry, missing);
     }
 
     /** Asked for once for all of them. */
@@ -205,9 +234,9 @@ final class Preparation {
      * @param containers
      *            from where they are to where they come back
      */
-    private Pending pendingBack(Map<Cell, Cell> containers, Pending before) {
+    private Pending pendingBack(Map<Cell, Cell> containers, Pending before, Set<Cell> changed) {
         Set<Cell> comeBack = Set.copyOf(containers.values());
-        return before.to(cell -> comeBack.contains(cell) ? null : cell)
+        return before.to(cell -> comeBack.contains(cell) || !changed.contains(cell) ? null : cell)
                 .and(Pending.of(level, Touched.chunks(containers.keySet()), containers.keySet()).to(containers::get));
     }
 

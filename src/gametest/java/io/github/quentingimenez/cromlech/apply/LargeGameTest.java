@@ -407,6 +407,44 @@ public class LargeGameTest {
         }).thenRequest(Order.Kind.REDO).then(() -> site.isMoved(true)).thenEnd();
     }
 
+    /** Somebody else took it further: it stays there, and who did it is found beside the server. */
+    @GameTest(maxTicks = 6000)
+    public void aLargeBuildingWhichWasMovedOnIsNotDoubled(GameTestHelper helper) {
+        Site site = new Site(helper);
+        BlockPos further = new BlockPos(24, 0, 0);
+        AtomicReference<Viewer> other = new AtomicReference<>();
+        AtomicReference<Integer> blocks = new AtomicReference<>();
+        site.then(() -> {
+            blocks.set(site.read().size());
+            site.viewer.edit(Edit.move(BY, false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            Viewer one = Viewer.builder(helper);
+            other.set(one);
+            one.standAt(Vec3.atBottomCenterOf(site.at(new BlockPos(-6, 5, 10))));
+            one.can(() -> one.workshop().create(one.actor(), null, site.level.dimension()));
+            one.edit(Edit.addPoint(site.at(BY), site.level.dimension()));
+            one.edit(Edit.addPoint(site.at(BY.offset(SIDE - 1, SIDE - 1, SIDE - 1)), site.level.dimension()));
+            one.edit(Edit.move(further, false));
+            one.can(() -> site.works().request(one.player, Order.Kind.APPLY, null));
+        }).thenWait("the other one", () -> !site.works().isBusy(other.get().player)).thenRequest(Order.Kind.UNDO)
+                .then(() -> {
+                    helper.assertTrue(
+                            site.viewer.reads().containsAll(List.of("cromlech.report.missing",
+                                    "cromlech.report.moved_on", "cromlech.work.confirm")),
+                            "Reads " + site.viewer.reads());
+                    site.viewer.can(() -> site.works().confirm(site.viewer.player));
+                }).thenWait("undo", () -> !site.works().isBusy(site.viewer.player)).then(() -> {
+                    int left = site.read().size();
+                    int there = 0;
+                    for (BlockPos pos : BlockPos.betweenClosed(0, 0, 0, SIDE - 1, SIDE - 1, SIDE - 1))
+                        if (!site.level.getBlockState(site.at(pos).offset(BY).offset(further)).isAir())
+                            there++;
+                    helper.assertTrue(left == 0 && there == blocks.get(),
+                            left + " came back, and " + there + " of " + blocks.get() + " are where they went");
+                    Viewer.leave(other.get());
+                }).thenEnd();
+    }
+
     /** A machine works at each tick: whenever it is cut, not one diamond is lost or there twice. */
     @GameTest(maxTicks = 6000)
     public void nothingMovesMeanwhile(GameTestHelper helper) {

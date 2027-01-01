@@ -174,13 +174,13 @@ class PlannerTest {
     }
 
     @Test
-    void undoGivesBackAnEmptyChestWhenItWasBroken() {
+    void undoDoesNotGiveBackAChestWhichWasBroken() {
         ground.set(at(0), CHEST);
         ChangeSet<Piece> done = plan(Set.of(at(0)), EAST, false);
         ground.apply(done);
         ground.set(at(1), Piece.AIR);
         ground.apply(done.undone(Piece.PALETTE, ground::get));
-        assertEquals(Map.of(at(0), new Piece("chest", 0, "")), ground.copy());
+        assertEquals(Map.of(), ground.copy());
     }
 
     @Test
@@ -262,7 +262,7 @@ class PlannerTest {
         ChangeSet<Piece> undone = done.undone(Piece.PALETTE, ground::get);
         assertEquals(List.of(at(1)), undone.lost(Piece.PALETTE));
         ground.apply(undone);
-        assertEquals(Map.of(at(0), new Piece("chest", 0, "")), ground.copy());
+        assertEquals(Map.of(), ground.copy());
         ground.apply(undone.undone(Piece.PALETTE, ground::get));
         assertEquals(Map.of(at(1), barrel), ground.copy());
     }

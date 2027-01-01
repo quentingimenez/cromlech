@@ -104,8 +104,11 @@ serait perdu ou ne tiendrait plus.
 `/cromlech undo` remet tout en place, même après un redémarrage, et `/cromlech history` permet de choisir un changement plus
 ancien. Si quelqu'un a construit là depuis, ou a enlevé quelque chose, il vous le dit avant de continuer.
 
-Quand un bâtiment a encore bougé depuis, annuler seulement le premier déplacement le laisserait à deux endroits. Le mod donne la
+Quand un bâtiment a encore bougé depuis, annuler seulement le premier déplacement ne trouve rien à ramener. Le mod donne la
 liste des changements suivants au même endroit, et les annule tous une fois que vous êtes d'accord. Les refaire marche pareil.
+
+Rien n'existe jamais en double : un bloc ne revient que de l'endroit où il est maintenant. Un bloc miné, ou déplacé plus loin par
+un autre joueur, ne revient pas, et le mod vous dit qui l'a déplacé et avec quel changement.
 
 ## Une maison ou tout un quartier
 

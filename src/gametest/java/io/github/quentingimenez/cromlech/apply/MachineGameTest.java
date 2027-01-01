@@ -41,6 +41,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.piston.PistonMovingBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.PistonType;
@@ -555,6 +556,51 @@ public class MachineGameTest {
     @GameTest(maxTicks = 1000)
     public void aCopyOfAClockGoesOn(GameTestHelper helper) {
         movesAt(helper, CLOCK, COPY, 8, -1);
+    }
+
+    /** Nothing is made again for it: what was on its way when the building moved is a block like the others. */
+    @GameTest(maxTicks = 1000)
+    public void whatWasPushedAndMinedIsNotDoubled(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        inRegion(helper, 2, corner -> {
+            BlockPos[] places = {corner, corner.offset(0, 0, BETWEEN)};
+            List<Viewer> viewers = new ArrayList<>();
+            for (BlockPos at : places) {
+                CHAIN.build().accept(level, helper.absolutePos(at));
+                viewers.add(choose(helper, at, move()));
+                CHAIN.start().accept(level, helper.absolutePos(at));
+            }
+            BlockPos pushed = corner.offset(3, 1, 1);
+            return now -> {
+                if (now == 1) {
+                    helper.assertTrue(level.getBlockState(helper.absolutePos(pushed)).is(Blocks.MOVING_PISTON),
+                            "Nothing is on its way");
+                    viewers.forEach(viewer -> carryOut(viewer, Order.Kind.APPLY));
+                }
+                if (now != 20)
+                    return;
+                BlockPos there = helper.absolutePos(pushed).offset(BY, 0, 0);
+                helper.assertTrue(level.getBlockState(there).is(Blocks.REDSTONE_BLOCK), "It did not arrive");
+                put(level, there, Blocks.AIR.defaultBlockState());
+                viewers.forEach(viewer -> carryOut(viewer, Order.Kind.UNDO));
+                // The one which starts the machine is there too
+                helper.assertTrue(countRedstone(level, helper.absolutePos(places[0])) == 1, "The mined one came back");
+                helper.assertTrue(countRedstone(level, helper.absolutePos(places[1])) == 2, "Not as many as before");
+                end(helper, viewers);
+                helper.succeed();
+            };
+        });
+    }
+
+    /** Those which are still on their way too. */
+    private static int countRedstone(ServerLevel level, BlockPos corner) {
+        int count = 0;
+        for (BlockPos pos : BlockPos.betweenClosed(corner, corner.offset(BY + LAST.getX(), LAST.getY(), LAST.getZ())))
+            if (level.getBlockState(pos).is(Blocks.REDSTONE_BLOCK)
+                    || level.getBlockEntity(pos) instanceof PistonMovingBlockEntity moving
+                            && moving.getMovedState().is(Blocks.REDSTONE_BLOCK))
+                count++;
+        return count;
     }
 
     /** What is on the ground or in a cart would exist twice. */
