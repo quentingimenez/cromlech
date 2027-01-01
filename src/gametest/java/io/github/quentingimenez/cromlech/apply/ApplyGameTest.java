@@ -746,6 +746,38 @@ public class ApplyGameTest {
         helper.succeed();
     }
 
+    /** The ground in the hole comes from nowhere, and can be dug out: without it, the building still moves. */
+    @GameTest
+    public void mendingTheGroundNeedsThePermissionToCopy(GameTestHelper helper) {
+        Viewer viewer = prepareGround(helper);
+        viewer.decide(COPY, false);
+        List<String> told = viewer.types("cromlech apply");
+        helper.assertTrue(told.equals(List.of("cromlech.refusal.ground_not_allowed")), "Told " + told);
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, HOUSE);
+        viewer.types("cromlech report");
+        helper.assertTrue(viewer.reads().contains("cromlech.refusal.ground_not_allowed"), "Reads " + viewer.reads());
+        helper.assertFalse(works(viewer).isAsked(viewer.player), "It can be confirmed");
+
+        viewer.types("cromlech ground leave");
+        for (Order.Kind kind : List.of(Order.Kind.APPLY, Order.Kind.UNDO, Order.Kind.REDO)) {
+            request(viewer, kind, Works.Outcome.DONE);
+            helper.assertBlockPresent(kind == Order.Kind.UNDO ? Blocks.OAK_PLANKS : Blocks.AIR, HOUSE);
+        }
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+
+        viewer.edit(Edit.healGround(true));
+        viewer.decide(COPY, true);
+        request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
+        helper.assertBlockPresent(Blocks.GRASS_BLOCK, HOUSE);
+        viewer.decide(COPY, false);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, HOUSE);
+        viewer.cannot("ground_not_allowed", () -> works(viewer).request(viewer.player, Order.Kind.REDO, null));
+        helper.assertBlockPresent(Blocks.OAK_PLANKS, HOUSE);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
     private static void assertBarrel(GameTestHelper helper) {
         helper.assertTrue(diamonds(helper, CHEST.east(BY)) == 9, "It was applied");
     }

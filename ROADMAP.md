@@ -67,7 +67,7 @@ Proposals with comments and votes, brushes, paths, free shapes, finding a buildi
   its place stands still. The history is always written before the first block.
 - **A copy arrives empty**, or items would exist twice.
 - **Copying is a right of its own**, as it makes more of what is there. The command is still `apply`: the project knows
-  whether it moves or copies.
+  whether it moves or copies. `ground heal` needs this right too: the dirt it makes can be dug out, again and again.
 - **A change is undone with those which came after it at the same place**, or what moved twice would not be found. The
   player sees the list first, and can always say yes: what is missing is told, not refused. What other players did is not
   in the list without the permission `manage`.
@@ -97,8 +97,8 @@ Proposals with comments and votes, brushes, paths, free shapes, finding a buildi
 - When some blocks are missing, each change of a list asks about them again.
 - A change which was undone while everything was elsewhere has nothing left to do again: the building is then moved by
   hand.
-- Apply with `ground heal` makes dirt and grass for the hole. Undo takes them away, but what was dug out of them before
-  stays with whoever dug.
+- Apply with `ground heal` makes dirt and grass for the hole, hence the right to copy. Undo takes them away, but what was
+  dug out of them before stays with whoever dug.
 - While a large change is made, `/data`, `/item` and `/loot` on its containers are lost.
 - `ground heal` may smooth rough ground by a block or two, and water may spread beside a pond.
 - Not tried: consoles through Geyser, a full disk, other mods which change the world.
