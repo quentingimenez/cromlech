@@ -20,6 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -69,6 +72,7 @@ public class LargeGameTest {
     private static final int DIAMONDS = 27 * 64;
     /** The game does not save a chunk twice in ten seconds. */
     private static final long NANOS_BETWEEN_SAVES = 10_500_000_000L;
+    private static final int SECONDS_OF_ANOTHER_ONE = 20;
     private static int places = 0;
     private static int numbers = 2000;
 
@@ -625,6 +629,31 @@ public class LargeGameTest {
             site.isMoved(true);
             helper.assertFalse(Frozen.holds(site.level, site.from), "Still frozen");
         }).thenEnd();
+    }
+
+    /** Whoever is worked out meanwhile may wait for the server, which waits for the file when it stops. */
+    @GameTest(maxTicks = 8000)
+    public void aChangeIsSavedWhileAnotherOneIsWorkedOut(GameTestHelper helper) {
+        Site site = new Site(helper);
+        Viewer viewer = site.viewer;
+        AtomicReference<Job> job = new AtomicReference<>();
+        CountDownLatch written = new CountDownLatch(1);
+        AtomicBoolean gaveUp = new AtomicBoolean();
+        site.then(() -> {
+            viewer.edit(Edit.move(BY, false));
+            viewer.can(() -> site.works().request(viewer.player, Order.Kind.APPLY, null));
+            job.set(site.works().jobs.getLast());
+        }).thenWait("turn", () -> job.get().frozen != null).then(() -> Study.WORKS.execute(() -> {
+            try {
+                // Not for ever: the other tests need this thread too
+                gaveUp.set(!written.await(SECONDS_OF_ANOTHER_ONE, TimeUnit.SECONDS));
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+        })).thenWait("some blocks", () -> job.get().isWriting()).then(() -> {
+            written.countDown();
+            helper.assertFalse(gaveUp.get(), "It was saved after the other one");
+        }).thenWait("work", () -> !site.works().isBusy(viewer.player)).then(() -> site.isMoved(true)).thenEnd();
     }
 
     @GameTest(maxTicks = 4000)
