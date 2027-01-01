@@ -232,8 +232,8 @@ public final class Works {
             throw new TooLarge("too_large", Workshop.LARGEST_AT_ONCE);
         try {
             Scene scene = new Scene(request.level());
-            Order order = new Preparation(scene, history, server.registryAccess()).prepare(request,
-                    Limits.current().atOnce(Workshop.LARGEST_AT_ONCE));
+            Order order = new Preparation(scene, history, server.registryAccess(), 2 * Workshop.LARGEST_AT_ONCE)
+                    .prepare(request, Limits.current().atOnce(Workshop.LARGEST_AT_ONCE));
             if (order.chunks().stream().anyMatch(chunk -> Frozen.holds(order.level(), chunk.pack())))
                 throw new Refusal("busy");
             return Checked.of(order, scene);
@@ -590,8 +590,10 @@ public final class Works {
                         + 1);
         Entry entry = old == null
                 ? new Entry(order.number(), step, player.getUUID(), player.getPlainTextName(), now, false, version(),
-                        order.before(), order.after(), order.changes().changes().size() + order.extras().rooms().size(),
-                        order.space().footprint(), this.doneAt(order))
+                        order.before(), order.after(),
+                        order.changes().changes().size() + order.changes().same().size()
+                                + order.extras().rooms().size(),
+                        order.space().footprint(), this.doneAt(order), List.of())
                 : old.flipped(step, now);
         return new Numbered(order,
                 new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()), old, chunks);

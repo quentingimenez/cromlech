@@ -254,6 +254,12 @@ public record Decoration(UUID id, CompoundTag data, CompoundTag before, Compound
         return now == null ? null : new Decoration(id, now, before, after);
     }
 
+    /** Another change took its wall further, and the frame along: it only hangs where its wall is. */
+    public boolean hangsElsewhere(Entity entity) {
+        return entity instanceof HangingEntity && before.read(Entity.TAG_POS, Vec3.CODEC)
+                .filter(place -> !place.closerThan(entity.position(), SAME_PLACE)).isPresent();
+    }
+
     /** Each time it is written down somewhere, for a newer game. */
     public Decoration updated(UnaryOperator<CompoundTag> update) {
         return new Decoration(id, update.apply(data), updated(update, before), updated(update, after));

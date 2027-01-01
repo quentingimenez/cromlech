@@ -3,7 +3,7 @@
 */
 package io.github.quentingimenez.cromlech.core;
 
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -21,8 +21,12 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Every block a plan changes. What is shown, checked, applied and undone all comes from the same list: nothing else is
  * ever changed.
+ *
+ * @param same
+ *            where a block took the place of another one just like it: nobody sees it and nothing is written, but each
+ *            of them has to be followed, or one which is taken away since would come back from nowhere
  */
-public record ChangeSet<B>(Changes<B> changes) {
+public record ChangeSet<B>(Changes<B> changes, Changes<B> same) {
     /** A piston pushes twelve blocks at most. */
     private static final int REACH = 12;
     /** Boxes of sixteen blocks. */
@@ -38,8 +42,41 @@ public record ChangeSet<B>(Changes<B> changes) {
         REPLACED
     }
 
+    public ChangeSet(Changes<B> changes) {
+        this(changes, new Changes<>());
+    }
+
     public ChangeSet(Map<Cell, Change<B>> changes) {
         this(new Changes<>(changes));
+    }
+
+    /** Sets apart what looks the same afterwards, and leaves out what nothing happens to. */
+    static <B> ChangeSet<B> of(Changes<B> all, Palette<B> palette) {
+        LongOpenHashSet left = new LongOpenHashSet();
+        all.forEach((cell, change) -> {
+            Cell from = change.from();
+            if (from != null && !from.equals(cell))
+                left.add(Boxes.pack(from.x(), from.y(), from.z()));
+        });
+        Changes<B> same = new Changes<>();
+        all.entrySet().removeIf(entry -> {
+            Cell cell = entry.getKey();
+            Change<B> change = entry.getValue();
+            // The air of a cave is another one, but nobody sees it
+            if (palette.isAir(change.before()) && palette.isAir(change.after()))
+                return true;
+            if (!change.before().equals(change.after()))
+                return false;
+            boolean isAnother = change.from() != null && !change.from().equals(cell);
+            // A chest which covers one like it has moved all the same: what is put in it has to come back from there.
+            // So has a repeater: what it is about to do goes along
+            if (isAnother && palette.canHold(change.after()))
+                return false;
+            if (isAnother || left.contains(Boxes.pack(cell.x(), cell.y(), cell.z())))
+                same.put(cell, change);
+            return true;
+        });
+        return new ChangeSet<>(all, same);
     }
 
     public static <B> Kind kind(B before, B after, Palette<B> palette) {
@@ -176,29 +213,8 @@ public record ChangeSet<B>(Changes<B> changes) {
         return new Cell(cell.x() >> BOX, cell.y() >> BOX, cell.z() >> BOX);
     }
 
-    /**
-     * The way back, once applied. A chest comes back with what it holds now, or empty when it is gone: otherwise its
-     * items would exist twice. What stands in its place and holds something else does not come back: it is lost.
-     */
+    /** The way back, once applied. */
     public ChangeSet<B> undone(Palette<B> palette, Function<Cell, B> world) {
-        Long2LongOpenHashMap movedTo = new Long2LongOpenHashMap();
-        movedTo.defaultReturnValue(Boxes.NOWHERE);
-        changes.forEach((cell, change) -> {
-            Cell from = change.from();
-            if (from != null)
-                movedTo.put(Boxes.pack(from.x(), from.y(), from.z()), Boxes.pack(cell.x(), cell.y(), cell.z()));
-        });
-        Changes<B> back = new Changes<>();
-        changes.visit((x, y, z, before, after) -> {
-            long place = movedTo.get(Boxes.pack(x, y, z));
-            Cell to = place == Boxes.NOWHERE ? null : Boxes.unpack(place);
-            B now = to == null ? null : world.apply(to);
-            B there = world.apply(new Cell(x, y, z));
-            if (now != null && palette.canTakeFrom(before, now))
-                back.put(x, y, z, there, palette.withDataOf(before, now), to);
-            else
-                back.put(x, y, z, there, to == null ? before : palette.emptied(before), null);
-        });
-        return new ChangeSet<>(back);
+        return new WayBack<>(this, palette, world, List.of()).changes();
     }
 }

@@ -60,12 +60,18 @@ record Piece(String name, int facing, String items) {
 
         @Override
         public boolean pushes(Piece piece) {
-            return piece.name.equals("piston");
+            return piece.name.equals("piston") || piece.name.equals("head");
         }
 
         @Override
         public Piece pushed(Piece piece) {
             return this.pushes(piece) && !piece.items.isEmpty() ? of(piece.items) : piece;
+        }
+
+        /** The head of a piston is to the east of it. */
+        @Override
+        public Cell rest(Piece piece) {
+            return piece.name.equals("head") ? new Cell(-1, 0, 0) : null;
         }
 
         @Override

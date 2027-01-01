@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.apply;
 
 import io.github.quentingimenez.cromlech.Cromlech;
+import io.github.quentingimenez.cromlech.core.Hops;
 import io.github.quentingimenez.cromlech.project.SafeFile;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -15,6 +16,7 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -113,19 +115,42 @@ public final class History {
         return Saved.read(this.readTag(number), registries);
     }
 
+    /**
+     * What each step of this change did to the blocks, the first one first.
+     *
+     * @param known
+     *            the change as it was when it was asked for: its file may be about a later step since
+     */
+    List<Hops> readHops(Entry known) throws IOException {
+        CollectFields fields = new CollectFields(Saved.FOR_HOPS);
+        CompoundTag tag;
+        try {
+            NbtIo.parseCompressed(this.current(known.number()), fields, NbtAccounter.unlimitedHeap());
+            tag = (CompoundTag) fields.getResult();
+        } catch (RuntimeException broken) {
+            throw new IOException("Not a file of the game", broken);
+        }
+        if (tag == null || !tag.read(Saved.HEADER, Entry.CODEC).equals(Optional.of(known)))
+            throw new IOException("It changed meanwhile");
+        return Saved.readHops(tag);
+    }
+
     /** One which a crash cut: it has to be finished, also with a newer game. */
     Saved readToFinish(int number, HolderLookup.Provider registries) throws IOException {
         return Saved.readToFinish(this.readTag(number), registries);
     }
 
     private CompoundTag readTag(int number) throws IOException {
-        Path open = this.file(number, true);
         try {
-            return NbtIo.readCompressed(Files.exists(open) ? open : this.file(number, false),
-                    NbtAccounter.unlimitedHeap());
+            return NbtIo.readCompressed(this.current(number), NbtAccounter.unlimitedHeap());
         } catch (RuntimeException broken) {
             throw new IOException("Not a file of the game", broken);
         }
+    }
+
+    private Path current(int number) {
+        Path open = this.file(number, true);
+        return Files.exists(open) ? open : this.file(number, false);
     }
 
     private Path aside(int number) {

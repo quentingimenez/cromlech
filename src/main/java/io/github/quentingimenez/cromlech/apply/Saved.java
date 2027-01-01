@@ -6,10 +6,12 @@ package io.github.quentingimenez.cromlech.apply;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.core.Changes;
+import io.github.quentingimenez.cromlech.core.Hops;
 import io.github.quentingimenez.cromlech.core.Space;
 import io.github.quentingimenez.cromlech.world.Content;
 import io.github.quentingimenez.cromlech.world.Decoration;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -21,8 +23,10 @@ import net.minecraft.core.HolderGetter;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntArrayTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtUtils;
+import net.minecraft.nbt.visitors.FieldSelector;
 import net.minecraft.util.datafix.DataFixTypes;
 import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.world.level.ChunkPos;
@@ -40,6 +44,11 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
         @Nullable Extras extras) {
     /** The part which is read alone, to list the entries. */
     static final String HEADER = "entry";
+    private static final String STATES = "states";
+    private static final String CHANGES = "blocks";
+    private static final String SAME = "same";
+    private static final Set<String> AIR = Set.of("minecraft:air", "minecraft:cave_air", "minecraft:void_air");
+    private static final String EXTRAS = "extras";
     /** For each block: its place, what is there before and after (a state, what it holds) and where it comes from. */
     private static final int NUMBERS = 11;
     private static final int NOTHING = -1;
@@ -65,39 +74,45 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
     }
 
     CompoundTag write() {
-        ListTag states = new ListTag();
-        ListTag contents = new ListTag();
-        Map<BlockState, Integer> known = new HashMap<>();
-        int[] blocks = new int[changes.changes().size() * NUMBERS];
-        int at = 0;
-        for (Map.Entry<Cell, ChangeSet.Change<Content>> entry : changes.changes().entrySet()) {
-            ChangeSet.Change<Content> change = entry.getValue();
-            at = put(blocks, at, entry.getKey());
-            for (Content content : List.of(change.before(), change.after())) {
-                Integer state = known.get(content.state());
-                if (state == null) {
-                    state = states.size();
-                    known.put(content.state(), state);
-                    states.add(NbtUtils.writeBlockState(content.state()));
-                }
-                blocks[at++] = state;
-                blocks[at++] = content.data() == null ? NOTHING : contents.size();
-                if (content.data() != null)
-                    contents.add(content.data());
-            }
-            blocks[at++] = change.from() == null ? NOTHING : 1;
-            at = put(blocks, at, change.from() == null ? Cell.ZERO : change.from());
-        }
+        Blocks blocks = new Blocks(new ListTag(), new HashMap<>(), new ListTag());
         CompoundTag tag = new CompoundTag();
         tag.store(HEADER, Entry.CODEC, entry);
-        tag.put("states", states);
-        tag.put("contents", contents);
-        tag.putIntArray("blocks", blocks);
+        tag.putIntArray(CHANGES, blocks.numbers(changes.changes()));
+        tag.putIntArray(SAME, blocks.numbers(changes.same()));
+        tag.put(STATES, blocks.states);
+        tag.put("contents", blocks.contents);
         tag.store("decorations", Decoration.CODEC.listOf(), decorations);
         tag.putIntArray("space", space.numbers());
         if (extras != null)
-            tag.put("extras", extras.write());
+            tag.put(EXTRAS, extras.write());
         return tag;
+    }
+
+    /** Each kind of block is written once. */
+    private record Blocks(ListTag states, Map<BlockState, Integer> known, ListTag contents) {
+        int[] numbers(Changes<Content> changes) {
+            int[] blocks = new int[changes.size() * NUMBERS];
+            int at = 0;
+            for (Map.Entry<Cell, ChangeSet.Change<Content>> entry : changes.entrySet()) {
+                ChangeSet.Change<Content> change = entry.getValue();
+                at = put(blocks, at, entry.getKey());
+                for (Content content : List.of(change.before(), change.after())) {
+                    Integer state = known.get(content.state());
+                    if (state == null) {
+                        state = states.size();
+                        known.put(content.state(), state);
+                        states.add(NbtUtils.writeBlockState(content.state()));
+                    }
+                    blocks[at++] = state;
+                    blocks[at++] = content.data() == null ? NOTHING : contents.size();
+                    if (content.data() != null)
+                        contents.add(content.data());
+                }
+                blocks[at++] = change.from() == null ? NOTHING : 1;
+                at = put(blocks, at, change.from() == null ? Cell.ZERO : change.from());
+            }
+            return blocks;
+        }
     }
 
     private static int put(int[] numbers, int at, Cell cell) {
@@ -113,24 +128,68 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
 
     static Saved read(CompoundTag tag, HolderLookup.Provider registries) throws IOException {
         try {
-            HolderGetter<Block> known = registries.lookupOrThrow(Registries.BLOCK);
-            List<BlockState> states = tag.getListOrEmpty("states").compoundStream()
-                    .map(state -> NbtUtils.readBlockState(known, state)).toList();
+            List<BlockState> states = states(tag, registries);
             ListTag contents = tag.getListOrEmpty("contents");
-            int[] blocks = tag.getIntArray("blocks").orElseThrow();
-            if (blocks.length % NUMBERS != 0)
-                throw new IOException("A block is cut");
-            Changes<Content> changes = new Changes<>();
-            for (int at = 0; at < blocks.length; at += NUMBERS)
-                changes.put(cell(blocks, at),
-                        new ChangeSet.Change<>(content(states, contents, blocks, at + 3),
-                                content(states, contents, blocks, at + 5),
-                                blocks[at + 7] == NOTHING ? null : cell(blocks, at + 8)));
-            return new Saved(tag.read(HEADER, Entry.CODEC).orElseThrow(), new ChangeSet<>(changes),
+            Changes<Content> changes = changes(states, contents, tag.getIntArray(CHANGES).orElseThrow());
+            // The first files did not tell
+            Changes<Content> same = changes(states, contents, tag.getIntArray(SAME).orElse(new int[0]));
+            return new Saved(tag.read(HEADER, Entry.CODEC).orElseThrow(), new ChangeSet<>(changes, same),
                     tag.read("decorations", Decoration.CODEC.listOf()).orElseThrow(),
                     // The first files did not tell
                     tag.getIntArray("space").map(Space::new).orElseGet(() -> new Space(List.of(changes.keySet()))),
-                    tag.getCompound("extras").map(Extras::read).orElse(null));
+                    tag.getCompound(EXTRAS).map(Extras::read).orElse(null));
+        } catch (RuntimeException broken) {
+            throw new IOException("Not an entry of the history", broken);
+        }
+    }
+
+    private static List<BlockState> states(CompoundTag tag, HolderLookup.Provider registries) {
+        HolderGetter<Block> known = registries.lookupOrThrow(Registries.BLOCK);
+        return tag.getListOrEmpty(STATES).compoundStream().map(state -> NbtUtils.readBlockState(known, state)).toList();
+    }
+
+    private static Changes<Content> changes(List<BlockState> states, ListTag contents, int[] blocks)
+            throws IOException {
+        checkLength(blocks);
+        Changes<Content> changes = new Changes<>();
+        for (int at = 0; at < blocks.length; at += NUMBERS)
+            changes.put(cell(blocks, at), new ChangeSet.Change<>(content(states, contents, blocks, at + 3),
+                    content(states, contents, blocks, at + 5), from(blocks, at)));
+        return changes;
+    }
+
+    private static @Nullable Cell from(int[] blocks, int at) {
+        return blocks[at + 7] == NOTHING ? null : cell(blocks, at + 8);
+    }
+
+    private static void checkLength(int[] blocks) throws IOException {
+        if (blocks.length % NUMBERS != 0)
+            throw new IOException("A block is cut");
+    }
+
+    /** What is needed for the hops: nothing of what the blocks hold. */
+    static final FieldSelector[] FOR_HOPS = {new FieldSelector(CompoundTag.TYPE, HEADER),
+            new FieldSelector(ListTag.TYPE, STATES), new FieldSelector(IntArrayTag.TYPE, CHANGES),
+            new FieldSelector(IntArrayTag.TYPE, SAME), new FieldSelector(EXTRAS, ListTag.TYPE, Extras.PAST)};
+
+    /** What each of its steps did to the blocks, the first one first. */
+    static List<Hops> readHops(CompoundTag tag) throws IOException {
+        try {
+            // An older game wrote them another way, and gave other names to some of them
+            List<Boolean> areAir = tag.getListOrEmpty(STATES).compoundStream()
+                    .map(state -> AIR.contains(state.getStringOr("id", state.getStringOr("Name", "")))).toList();
+            Hops.Builder last = new Hops.Builder();
+            for (String name : List.of(CHANGES, SAME)) {
+                int[] blocks = tag.getIntArray(name).orElse(new int[0]);
+                checkLength(blocks);
+                for (int at = 0; at < blocks.length; at += NUMBERS)
+                    last.add(cell(blocks, at), !areAir.get(blocks[at + 3]), !areAir.get(blocks[at + 5]),
+                            from(blocks, at));
+            }
+            List<Hops> hops = new ArrayList<>(List.of(last.build()));
+            for (Hops.Difference difference : Extras.readPast(tag.getCompoundOrEmpty(EXTRAS)))
+                hops.addFirst(difference.before(hops.getFirst()));
+            return hops;
         } catch (RuntimeException broken) {
             throw new IOException("Not an entry of the history", broken);
         }
@@ -146,11 +205,11 @@ record Saved(Entry entry, ChangeSet<Content> changes, List<Decoration> decoratio
         try {
             // The game knows how to update a building of a structure block
             CompoundTag building = new CompoundTag();
-            building.put("palette", tag.getListOrEmpty("states"));
+            building.put("palette", tag.getListOrEmpty(STATES));
             building.put("blocks", wrapped(tag.getListOrEmpty("contents").compoundStream()));
             building = DataFixTypes.STRUCTURE.updateToCurrentVersion(DataFixers.getDataFixer(), building, from);
             CompoundTag updated = tag.copy();
-            updated.put("states", building.getListOrEmpty("palette"));
+            updated.put(STATES, building.getListOrEmpty("palette"));
             ListTag contents = new ListTag();
             building.getListOrEmpty("blocks").compoundStream().map(block -> block.getCompoundOrEmpty(WRAPPED))
                     .forEach(contents::add);

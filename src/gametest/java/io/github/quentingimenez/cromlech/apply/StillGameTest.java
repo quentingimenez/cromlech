@@ -38,6 +38,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.entity.decoration.ItemFrame;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.vehicle.minecart.MinecartChest;
@@ -100,6 +101,34 @@ public class StillGameTest {
                     "It is there twice");
         });
         thenEndTheWork(site).then(() -> site.isMoved(true)).thenEnd();
+    }
+
+    /** What it shows is written down already: dropped as well, it would be there twice once this is done again. */
+    @GameTest(maxTicks = 8000)
+    public void aFrameWhichIsHitFromOutsideKeepsItsItem(GameTestHelper helper) {
+        Site site = new Site(helper);
+        BlockPos wall = new BlockPos(-16, 8, 5);
+        AtomicReference<ItemFrame> frame = new AtomicReference<>();
+        site.then(() -> {
+            site.set(wall, Blocks.STONE.defaultBlockState());
+            frame.set(new ItemFrame(site.level, site.at(wall).above(), Direction.UP));
+            frame.get().setItem(new ItemStack(Items.DIAMOND), false);
+            site.level.addFreshEntity(frame.get());
+        });
+        thenStart(site).thenWait("some blocks", site::isWriting).then(() -> {
+            Vec3 next = Vec3.atCenterOf(site.at(wall).above().west(2));
+            site.level.explode(null, next.x, next.y, next.z, 4, Level.ExplosionInteraction.TNT);
+            frame.get().hurtServer(site.level, site.level.damageSources().generic(), 1);
+            helper.assertTrue(!frame.get().isRemoved() && frame.get().getItem().is(Items.DIAMOND), "It was hit");
+            helper.assertTrue(site.items().stream().noneMatch(item -> item.getItem().is(Items.DIAMOND)), "Dropped");
+        });
+        thenEndTheWork(site).then(() -> {
+            site.isMoved(true);
+            Vec3 next = Vec3.atCenterOf(site.at(wall).above().west(2));
+            site.level.explode(null, next.x, next.y, next.z, 4, Level.ExplosionInteraction.TNT);
+            helper.assertTrue(frame.get().isRemoved() || frame.get().getItem().isEmpty(), "Nothing can hit it now");
+            site.items().forEach(ItemEntity::discard);
+        }).thenEnd();
     }
 
     @GameTest(maxTicks = 8000)

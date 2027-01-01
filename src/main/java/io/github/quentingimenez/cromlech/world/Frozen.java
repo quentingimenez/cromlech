@@ -14,6 +14,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
@@ -106,6 +108,11 @@ public final class Frozen {
             if (zone.level == level && zone.closed.contains(ChunkPos.pack(pos)))
                 return true;
         return false;
+    }
+
+    /** Whether nothing may happen to it: what it holds is written down already. Players still walk there. */
+    public static boolean refuses(Entity entity) {
+        return !(entity instanceof Player) && refuses(entity.level(), entity.blockPosition());
     }
 
     /** Whether a block is only told at the end that one next to it changed: it could not do anything now. */

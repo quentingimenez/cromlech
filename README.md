@@ -104,8 +104,11 @@ lost, or would not hold any more.
 `/cromlech undo` puts everything back, even after a restart, and `/cromlech history` lets you pick an older change. If somebody
 built there since, or took something away, it tells you before it goes on.
 
-When a building moved again since, undoing the first move alone would leave it in two places. The mod lists the later changes of
+When a building moved again since, undoing the first move alone finds nothing to bring back. The mod lists the later changes of
 the same place, and undoes them all once you agree. Doing them again works the same way.
+
+Nothing ever exists twice: a block only comes back from where it is now. One which was mined, or which another player moved
+further, stays away, and the mod tells you who moved it and with which change.
 
 ## A house or a whole district
 

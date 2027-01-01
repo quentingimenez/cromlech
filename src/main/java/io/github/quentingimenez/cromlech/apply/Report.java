@@ -49,6 +49,10 @@ import net.minecraft.world.phys.Vec3;
  *            blocks which would break or fall at the first change next to them, and did not before
  * @param changedSince
  *            to go back: where somebody built since
+ * @param missing
+ *            to go back: where blocks were put which are not there any more. They do not come back
+ * @param movedOn
+ *            which later changes took some of them away. Only told
  * @param left
  *            to go back: where somebody put something in the rooms since, or climbed in a boat, which stays behind
  * @param bound
@@ -57,13 +61,23 @@ import net.minecraft.world.phys.Vec3;
  *            those which are inside or in the way, and stay where they are
  */
 public record Report(int added, int removed, int replaced, int decorations, int beds, int portals, int creatures,
-        List<Cell> lost, List<Cell> loose, List<Cell> changedSince, List<Cell> left, List<Cell> bound) {
+        List<Cell> lost, List<Cell> loose, List<Cell> changedSince, List<Cell> missing, List<MovedOn> movedOn,
+        List<Cell> left, List<Cell> bound) {
+    /** How many blocks another change took away. */
+    public record MovedOn(Entry entry, int count) {
+    }
+
     private static final TagKey<Block> BOUND_TO_PLACE = TagKey.create(Registries.BLOCK, Cromlech.id("bound_to_place"));
     private static final Direction[] SIDES = Direction.values();
 
     /** The part which is about the blocks. It does not need the thread of the server. */
     record Blocks(ChangeSet<Content> changes, int beds, int portals, List<Cell> bound, Set<Cell> filled,
             List<Cell> loose, List<Cell> lost, Map<ChangeSet.Kind, Integer> counts, AABB around, AABB inside) {
+    }
+
+    /** What happened since the change which is undone. */
+    record Since(List<Cell> changed, List<Cell> missing, List<MovedOn> movedOn, List<Cell> left) {
+        static final Since NOTHING = new Since(List.of(), List.of(), List.of(), List.of());
     }
 
     static Blocks blocks(Scene scene, ChangeSet<Content> changes, Space space) {
@@ -90,7 +104,7 @@ public record Report(int added, int removed, int replaced, int decorations, int 
 
     /** With what the server knows of the entities. */
     static Report of(ServerLevel level, Blocks blocks, List<Decoration> decorations, Set<Entity> moved, Space space,
-            List<Cell> changedSince, List<Cell> left) {
+            Since since) {
         ChangedLevel after = new ChangedLevel(new Scene(level), blocks.changes());
         List<Cell> loose = new ArrayList<>(blocks.loose());
         List<Cell> lost = new ArrayList<>(blocks.lost());
@@ -106,7 +120,8 @@ public record Report(int added, int removed, int replaced, int decorations, int 
         Map<ChangeSet.Kind, Integer> counts = blocks.counts();
         return new Report(counts.get(ChangeSet.Kind.ADDED), counts.get(ChangeSet.Kind.REMOVED),
                 counts.get(ChangeSet.Kind.REPLACED), going, blocks.beds(), blocks.portals(), creatures,
-                List.copyOf(lost), List.copyOf(loose), changedSince, left, blocks.bound());
+                List.copyOf(lost), List.copyOf(loose), since.changed(), since.missing(), since.movedOn(), since.left(),
+                blocks.bound());
     }
 
     private static boolean isIn(Entity entity, Set<Cell> filled) {
@@ -167,13 +182,14 @@ public record Report(int added, int removed, int replaced, int decorations, int 
     }
 
     public boolean mustBeConfirmed() {
-        return !lost.isEmpty() || !loose.isEmpty() || !changedSince.isEmpty() || !left.isEmpty();
+        return !lost.isEmpty() || !loose.isEmpty() || !changedSince.isEmpty() || !missing.isEmpty() || !left.isEmpty();
     }
 
     /** The same things to regret, but for what a machine pushes meanwhile. */
     boolean warnsLike(Report other, Predicate<Cell> isReached) {
         return Set.copyOf(lost).equals(Set.copyOf(other.lost)) && Set.copyOf(loose).equals(Set.copyOf(other.loose))
-                && isLike(changedSince, other.changedSince, isReached) && isLike(left, other.left, isReached);
+                && isLike(changedSince, other.changedSince, isReached) && isLike(missing, other.missing, isReached)
+                && isLike(left, other.left, isReached);
     }
 
     private static boolean isLike(List<Cell> one, List<Cell> other, Predicate<Cell> isReached) {
