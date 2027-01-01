@@ -68,6 +68,7 @@
   "cromlech.refusal.no_such_project": "No project named %s",
   "cromlech.refusal.no_project": "No project yet: take the wand with /cromlech wand",
   "cromlech.refusal.not_allowed": "You are not allowed to do this",
+  "cromlech.refusal.copy_not_allowed": "You may move blocks, but not copy them: this needs the permission cromlech:copy",
   "cromlech.refusal.too_many_projects": "At most %s projects each",
   "cromlech.refusal.bad_name": "A name has 1 to 32 small letters, digits, - or _",
   "cromlech.refusal.name_taken": "There is already a project named %s",

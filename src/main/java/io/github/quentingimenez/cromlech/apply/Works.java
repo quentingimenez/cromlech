@@ -220,6 +220,16 @@ public final class Works {
             throw new Refusal("recovering");
     }
 
+    /** Apart from the right to apply, which is enough to move. */
+    static void checkMayCopy(ServerPlayer player, Request request) throws Refusal {
+        if (request.isCopy() && !Actor.of(player).canCopy())
+            throw copyNotAllowed();
+    }
+
+    private static Refusal copyNotAllowed() {
+        return new Refusal("copy_not_allowed");
+    }
+
     Order prepare(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
         this.checkMayApply(player);
         return this.prepareAtOnce(this.ask(player, kind, number)).order();
@@ -229,23 +239,27 @@ public final class Works {
     public @Nullable Checked look(ServerPlayer player) throws Refusal {
         Request request = this.ask(player, Order.Kind.APPLY, null);
         try {
-            Checked checked = this.prepareAtOnce(request);
-            this.remember(player, checked.order());
-            return checked;
+            return this.remember(player, this.prepareAtOnce(request));
         } catch (TooLarge large) {
             this.queue(player, request, Job.Goal.LOOK, null);
             return null;
         }
     }
 
-    private void remember(ServerPlayer player, Order order) {
-        if (Actor.of(player).canApply())
-            asked.put(player.getUUID(), order);
+    /** What is looked at can be confirmed, unless it would be refused then: the report tells it now. */
+    private Checked remember(ServerPlayer player, Checked checked) {
+        Actor actor = Actor.of(player);
+        Order order = checked.order();
+        if (!actor.canApply())
+            return checked;
+        if (order.before().isCopy() && !actor.canCopy())
+            return new Checked(order, copyNotAllowed());
+        asked.put(player.getUUID(), order);
+        return checked;
     }
 
     void tellReport(ServerPlayer player, Checked checked) {
-        this.remember(player, checked.order());
-        Windows.showReport(player, checked);
+        Windows.showReport(player, this.remember(player, checked));
     }
 
     public Answer request(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
@@ -258,6 +272,7 @@ public final class Works {
      *            what the player agreed with
      */
     private Answer request(ServerPlayer player, Request request, @Nullable Order told) throws Refusal {
+        checkMayCopy(player, request);
         Order order;
         try {
             order = this.prepareAtOnce(request).orRefuse();
@@ -513,6 +528,7 @@ public final class Works {
             this.checkMayApply(player);
             Request request = this.ask(player, order.kind(),
                     order.kind() == Order.Kind.APPLY ? null : (Integer) order.number());
+            checkMayCopy(player, request);
             Order now;
             try {
                 now = this.prepareAtOnce(request).orRefuse();
