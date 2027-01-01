@@ -308,6 +308,8 @@ public class Stage6GameTest {
         level.getEntity(cart.getUUID()).remove(Entity.RemovalReason.CHANGED_DIMENSION);
         undo.decorations().getFirst().putBack(level);
         helper.assertTrue(level.getEntity(cart.getUUID()).position().closerThan(away, 0.01), "Not put back there");
+        // Left there with its old mark, the undo would wait for it on the disk for ever
+        level.getEntity(cart.getUUID()).remove(Entity.RemovalReason.CHANGED_DIMENSION);
         leave(viewer);
     }
 
