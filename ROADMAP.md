@@ -14,6 +14,7 @@ Where Cromlech stands, what comes next, and the choices already made. What the m
 7. Large sizes: up to a million blocks while the server keeps running.
 8. Sharing a project to look at it, texts in English and in French, and the README with pictures.
 9. A permission of its own to copy, whatever the blocks. To move them, and to undo a copy, `apply` stays enough.
+10. Undoing a change takes the later ones of the same place along, and so does doing it again.
 
 ## Next
 
@@ -65,6 +66,9 @@ Proposals with comments and votes, brushes, paths, free shapes, finding a buildi
 - **A copy arrives empty**, or items would exist twice.
 - **Copying is a right of its own**, as it makes more of what is there. The command is still `apply`: the project knows
   whether it moves or copies.
+- **A change is undone with those which came after it at the same place**, or what moved twice would be in two places. The
+  player sees the list first, and can always say yes: what is missing is told, not refused. What other players did is not
+  in the list without the permission `manage`.
 - **Nothing goes in the chat which a window can show**, and an old message must not start anything again.
 - **The players need no mod.** Everything goes through what the game already understands.
 - **The repository is public.**

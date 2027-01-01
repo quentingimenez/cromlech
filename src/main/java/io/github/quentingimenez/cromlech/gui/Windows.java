@@ -6,6 +6,7 @@ package io.github.quentingimenez.cromlech.gui;
 import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.apply.Checked;
 import io.github.quentingimenez.cromlech.apply.Entry;
+import io.github.quentingimenez.cromlech.apply.History;
 import io.github.quentingimenez.cromlech.apply.Order;
 import io.github.quentingimenez.cromlech.apply.Report;
 import io.github.quentingimenez.cromlech.apply.Works;
@@ -74,7 +75,7 @@ public final class Windows {
             return;
         }
         if (Actor.of(player).canApply())
-            ask(player, order, lines, text("work.apply"));
+            ask(player, title(order), lines, text("work.apply"));
         else
             notice(player, title(order), lines);
     }
@@ -84,9 +85,13 @@ public final class Windows {
         Order order = answer.order();
         switch (answer.outcome()) {
             case ASKED -> {
+                if (order == null) {
+                    askTogether(player, answer.chain());
+                    return;
+                }
                 List<Component> lines = lines(order.report());
                 lines.add(text("work.confirm"));
-                ask(player, order, lines, text("work.yes"));
+                ask(player, title(order), lines, text("work.yes"));
             }
             // Told as long as it lasts
             case WAITING, STARTED -> {
@@ -105,12 +110,32 @@ public final class Windows {
     }
 
     private static Component title(Order order) {
-        return text("report.title", order.before().name());
+        return title(order.before());
     }
 
-    private static void ask(ServerPlayer player, Order order, List<Component> lines, Component yes) {
+    private static Component title(Project project) {
+        return text("report.title", project.name());
+    }
+
+    /** The one which is asked for is the last one. */
+    private static void askTogether(ServerPlayer player, List<Works.Step> chain) {
+        History history = Workshop.of(player.level().getServer()).works().history();
+        List<Component> lines = new ArrayList<>();
+        lines.add(warning(text("work.together", chain.size() - 1)));
+        // The last one is always told
+        int shown = chain.size() <= LONGEST_HISTORY ? chain.size() : LONGEST_HISTORY - 1;
+        chain.stream().limit(shown).map(step -> line(history.get(step.number()), step.kind())).forEach(lines::add);
+        Works.Step last = chain.getLast();
+        if (shown < chain.size()) {
+            lines.add(text("work.together.more", chain.size() - shown - 1));
+            lines.add(line(history.get(last.number()), last.kind()));
+        }
+        ask(player, title(history.get(last.number()).before()), lines, text("work.yes"));
+    }
+
+    private static void ask(ServerPlayer player, Component title, List<Component> lines, Component yes) {
         open(player,
-                new ConfirmationDialog(window(title(order), lines),
+                new ConfirmationDialog(window(title, lines),
                         button(yes, Optional.empty(), BUTTON_WIDTH, new Choice(Choice.What.CONFIRM, 0)),
                         button(CommonComponents.GUI_CANCEL, Optional.empty(), BUTTON_WIDTH,
                                 new Choice(Choice.What.DECLINE, 0))));
@@ -162,11 +187,14 @@ public final class Windows {
         open(player, new MultiActionDialog(window(text("history.title"), List.of()), buttons, Optional.of(close()), 1));
     }
 
-    private static ActionButton button(Entry entry) {
+    private static Component line(Entry entry, Order.Kind kind) {
         String when = LocalDateTime.ofInstant(Instant.ofEpochMilli(entry.time()), ZoneId.systemDefault()).format(WHEN);
         String name = entry.before().name();
-        return button(entry.isUndone() ? text("history.redo", name, when) : text("history.undo", name, when),
-                Optional.of(text("history.by", entry.ownerName())), TEXT_WIDTH,
+        return kind == Order.Kind.REDO ? text("history.redo", name, when) : text("history.undo", name, when);
+    }
+
+    private static ActionButton button(Entry entry) {
+        return button(line(entry, entry.back()), Optional.of(text("history.by", entry.ownerName())), TEXT_WIDTH,
                 new Choice(entry.isUndone() ? Choice.What.REDO : Choice.What.UNDO, entry.number()));
     }
 

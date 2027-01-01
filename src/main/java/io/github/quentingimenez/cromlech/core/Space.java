@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.Nullable;
 
 /** Some places with all that is between their blocks: whoever is in one of them is in the way. */
 public final class Space {
@@ -21,6 +22,7 @@ public final class Space {
 
     /** In the order they came: what is read is what was written. */
     private final Map<Column, List<Layers>> columns = new LinkedHashMap<>();
+    private @Nullable Footprint footprint = null;
 
     /** Each place on its own: between two of them, one above the other, nobody is in the way. */
     public Space(List<? extends Collection<Cell>> places) {
@@ -60,6 +62,17 @@ public final class Space {
                     if (most.y() > layers.bottom && least.y() <= layers.top + 1)
                         return true;
         return false;
+    }
+
+    /** Worked out the first time: a large one takes a while. */
+    public Footprint footprint() {
+        if (footprint == null) {
+            List<Footprint.Box> boxes = new ArrayList<>();
+            columns.forEach((column, all) -> all.forEach(layers -> boxes.add(
+                    new Footprint.Box(column.x(), layers.bottom, column.z(), column.x(), layers.top, column.z()))));
+            footprint = Footprint.around(boxes);
+        }
+        return footprint;
     }
 
     private static int floor(double number) {

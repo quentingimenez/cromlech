@@ -102,7 +102,10 @@ The ship above leaves without the sea and without its quay.
 lost, or would not hold any more.
 
 `/cromlech undo` puts everything back, even after a restart, and `/cromlech history` lets you pick an older change. If somebody
-built there since, it tells you before it takes that away.
+built there since, or took something away, it tells you before it goes on.
+
+When a building moved again since, undoing the first move alone would leave it in two places. The mod lists the later changes of
+the same place, and undoes them all once you agree. Doing them again works the same way.
 
 ## A house or a whole district
 
