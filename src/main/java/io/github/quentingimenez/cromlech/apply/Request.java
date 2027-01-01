@@ -16,8 +16,14 @@ import org.jetbrains.annotations.Nullable;
  *            what to undo or to do again
  */
 record Request(Order.Kind kind, ServerLevel level, Project project, @Nullable Entry entry) {
-    /** Whether more things exist afterwards. To undo a copy takes it away. */
-    boolean isCopy() {
-        return kind != Order.Kind.UNDO && project.isCopy();
+    /** Why it takes the right to copy, when more things exist afterwards. To undo takes them away. */
+    @Nullable
+    String reasonToCopy() {
+        if (kind == Order.Kind.UNDO)
+            return null;
+        if (project.isCopy())
+            return "copy_not_allowed";
+        // What fills the hole can be dug out, again and again
+        return project.healsGround() ? "ground_not_allowed" : null;
     }
 }

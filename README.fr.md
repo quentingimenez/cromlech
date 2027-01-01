@@ -168,7 +168,7 @@ Elles commencent toutes par `/cromlech`.
 |:--|:--|:--|
 | `cromlech:use` | Opérateurs de niveau 2 | Préparer des projets : le monde ne change pas |
 | `cromlech:apply` | Opérateurs de niveau 2 | Les appliquer, et annuler |
-| `cromlech:copy` | Opérateurs de niveau 2 | Appliquer une copie, ou la refaire : `cromlech:apply` seul ne fait que déplacer |
+| `cromlech:copy` | Opérateurs de niveau 2 | Appliquer une copie ou `ground heal`, qui créent des blocs, ou les refaire : `cromlech:apply` seul ne fait que déplacer |
 | `cromlech:manage` | Opérateurs de niveau 3 | Faire tout cela avec les projets des autres |
 
 Regarder un projet qu'on partage avec vous ne demande aucune permission.

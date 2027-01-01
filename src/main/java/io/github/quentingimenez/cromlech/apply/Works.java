@@ -256,12 +256,9 @@ public final class Works {
 
     /** Apart from the right to apply, which is enough to move. */
     static void checkMayCopy(ServerPlayer player, Request request) throws Refusal {
-        if (request.isCopy() && !Actor.of(player).canCopy())
-            throw copyNotAllowed();
-    }
-
-    private static Refusal copyNotAllowed() {
-        return new Refusal("copy_not_allowed");
+        String reason = request.reasonToCopy();
+        if (reason != null && !Actor.of(player).canCopy())
+            throw new Refusal(reason);
     }
 
     Order prepare(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
@@ -287,9 +284,11 @@ public final class Works {
         askedTogether.remove(player.getUUID());
         if (!actor.canApply())
             return checked;
-        if (order.before().isCopy() && !actor.canCopy()) {
+        try {
+            checkMayCopy(player, new Request(order.kind(), order.level(), order.before(), null));
+        } catch (Refusal refusal) {
             asked.remove(player.getUUID());
-            return new Checked(order, copyNotAllowed());
+            return new Checked(order, refusal);
         }
         asked.put(player.getUUID(), order);
         return checked;
