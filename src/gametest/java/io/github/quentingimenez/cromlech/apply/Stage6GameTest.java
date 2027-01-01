@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.stream.Stream;
 import net.fabricmc.fabric.api.attachment.v1.AttachmentTarget;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerChunkEvents;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -330,7 +331,8 @@ public class Stage6GameTest {
      *            how many times the disk is read while the game still has to write the chunk
      */
     private static void leaveUnwritten(GameTestHelper helper, int looks) {
-        BlockPos from = Stage5GameTest.apart();
+        // Far from the other tests: the chunks they hold would keep this one too
+        BlockPos from = Stage5GameTest.apart().offset(1000 * (looks + 1), 0, 0);
         ServerLevel level = helper.getLevel();
         BlockPos at = helper.absolutePos(from);
         ChunkPos chunk = ChunkPos.containing(at);
@@ -353,10 +355,16 @@ public class Stage6GameTest {
         });
         SimpleRegionStorage disk = level.getChunkSource().chunkMap;
         Long2ObjectMap<ChunkHolder> toWrite = ((ChunkMapAccessor) level.getChunkSource().chunkMap).getPendingUnloads();
+        boolean[] isGone = {false};
+        ServerChunkEvents.CHUNK_UNLOAD
+                .register((any, gone) -> isGone[0] |= any == level && gone.getPos().equals(chunk) && number[0] != 0);
         boolean[] wasMissing = {false};
         boolean[] wasRead = {false};
         int[] left = {looks};
+        long start = System.nanoTime();
         helper.onEachTick(() -> {
+            if (System.nanoTime() - start > 180_000_000_000L)
+                helper.fail("Still open after three minutes");
             boolean isCut = own[0] != null && !own[0].cut.isEmpty();
             // The server would wait for it before it stops
             if (isCut)
@@ -364,8 +372,11 @@ public class Stage6GameTest {
             helper.assertFalse(isCut, "Taken for a crash");
         });
         helper.succeedWhen(() -> {
-            helper.assertTrue(number[0] != 0 && level.getChunkSource().getChunkNow(chunk.x(), chunk.z()) == null,
-                    "Still there");
+            // A slow server would never find the time to write it
+            if (!isGone[0] && toWrite.containsKey(chunk.pack()))
+                level.save(null, true, false);
+            // Not there is not enough: the game could still write it, over what follows
+            helper.assertTrue(isGone[0], "Still there");
             if (written[0] == null) {
                 CompoundTag saved = disk.read(chunk).join().orElseGet(CompoundTag::new);
                 helper.assertTrue(Mark.in(saved) > 0, "Not written yet");
