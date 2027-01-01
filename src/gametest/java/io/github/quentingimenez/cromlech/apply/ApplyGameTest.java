@@ -54,6 +54,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.WallTorchBlock;
@@ -74,6 +75,7 @@ public class ApplyGameTest {
     private static final BlockPos TORCH = new BlockPos(1, 2, 3);
     private static final BlockPos STAND = new BlockPos(1, 1, 4);
     private static final int BY = 4;
+    private static final int MIDDLE = 2;
     static final String COPY = "cromlech:copy";
 
     private static Viewer prepare(GameTestHelper helper) {
@@ -409,7 +411,7 @@ public class ApplyGameTest {
         helper.assertTrue(report.lost().equals(List.of(Content.cell(helper.absolutePos(barrel)))), "Lost: " + report);
         helper.assertTrue(diamonds(helper, barrel) == 9 && diamonds(helper, CHEST) == 3, "It did not wait");
 
-        helper.assertTrue(works(viewer).cancel(viewer.player), "Nothing to cancel");
+        helper.assertTrue(works(viewer).cancel(viewer.player) != null, "Nothing to cancel");
         viewer.cannot("nothing_to_confirm", () -> works(viewer).confirm(viewer.player));
         request(viewer, Order.Kind.APPLY, Works.Outcome.ASKED);
         // Agreeing is only about what was told
@@ -756,6 +758,472 @@ public class ApplyGameTest {
         helper.assertTrue(viewer.player.containerMenu != viewer.player.inventoryMenu, "The chest is not open");
         request(viewer, Order.Kind.APPLY, Works.Outcome.DONE);
         helper.assertTrue(viewer.player.containerMenu == viewer.player.inventoryMenu, "The chest is still open");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    // --- Several changes which go together
+
+    /** From here to {@link #BY}, then back to the middle: the numbers of both changes. */
+    private static List<Integer> moveTwice(Viewer viewer) {
+        int first = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        viewer.edit(Edit.move(new BlockPos(MIDDLE - BY, 0, 0), false));
+        int second = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        assertOnlyAt(viewer.helper, MIDDLE);
+        return List.of(first, second);
+    }
+
+    /** The building is there, and at none of the other places. */
+    private static void assertOnlyAt(GameTestHelper helper, int by) {
+        for (int place : new int[]{0, MIDDLE, BY}) {
+            helper.assertBlockPresent(place == by ? Blocks.STONE : Blocks.AIR, WALL.above().east(place));
+            helper.assertTrue(diamonds(helper, CHEST.east(place)) == (place == by ? 3 : -1),
+                    "The chest at " + place + " holds " + diamonds(helper, CHEST.east(place)));
+        }
+        helper.assertItemEntityCountIs(Items.DIAMOND, CHEST, 8, 0);
+    }
+
+    private static boolean isUndone(Viewer viewer, int number) {
+        return works(viewer).history().get(number).isUndone();
+    }
+
+    private static Works.Answer ask(Viewer viewer, Order.Kind kind, int number, List<Integer> together) {
+        Works.Answer answer = viewer.can(() -> works(viewer).request(viewer.player, kind, number));
+        viewer.helper.assertTrue(answer.outcome() == Works.Outcome.ASKED, kind + " is " + answer);
+        List<Integer> told = answer.chain().stream().map(Works.Step::number).toList();
+        viewer.helper.assertTrue(told.equals(together), "Together: " + told + ", not " + together);
+        return answer;
+    }
+
+    /** Alone, it would put the building back and leave it where it is now too. */
+    @GameTest
+    public void undoingAnOlderMoveTakesTheLaterOnesAlong(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        helper.assertTrue(viewer.types("cromlech undo " + both.getFirst()).isEmpty(), "Told " + viewer.told());
+        helper.assertTrue(viewer.reads().equals(List.of("cromlech.report.title", "cromlech.work.together",
+                "cromlech.history.undo", "cromlech.history.undo")), "Reads " + viewer.reads());
+        helper.assertTrue(works(viewer).isAsked(viewer.player), "Nothing to confirm");
+        assertOnlyAt(helper, MIDDLE);
+        viewer.clicks("cromlech.work.yes");
+        helper.runAfterDelay(5, () -> {
+            assertOnlyAt(helper, 0);
+            helper.assertTrue(isUndone(viewer, both.getFirst()) && isUndone(viewer, both.getLast()), "Not undone");
+            // The other way, in the other order
+            ask(viewer, Order.Kind.REDO, both.getLast(), both);
+            viewer.can(() -> works(viewer).confirm(viewer.player));
+        });
+        helper.runAfterDelay(10, () -> {
+            assertOnlyAt(helper, MIDDLE);
+            // The last one needs nothing else
+            request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+            assertOnlyAt(helper, BY);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    /** The one which was asked for is always in the list. */
+    @GameTest
+    public void aLongListIsCut(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        helper.setBlock(WALL, Blocks.STONE);
+        viewer.box(WALL, WALL.above());
+        int first = 0;
+        for (int count = 1; count <= 11; count++) {
+            viewer.edit(Edit.move(new BlockPos(count % 2 == 0 ? -1 : 1, 0, 0), false));
+            int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+            first = count == 1 ? number : first;
+            if (count < 10)
+                continue;
+            viewer.types("cromlech undo " + first);
+            List<String> lines = viewer.reads();
+            helper.assertTrue(lines.size() == (count == 10 ? 12 : 13)
+                    && lines.contains("cromlech.work.together.more") == (count == 11)
+                    && lines.getLast().equals("cromlech.history.undo"), count + ": " + lines);
+        }
+        viewer.clicks("cromlech.work.yes");
+        helper.runAfterDelay(20, () -> {
+            helper.assertBlockPresent(Blocks.STONE, WALL);
+            helper.assertBlockPresent(Blocks.AIR, WALL.east());
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void sayingNoToSeveralChangesChangesNothing(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int first = moveTwice(viewer).getFirst();
+        viewer.types("cromlech undo " + first);
+        viewer.clicks("gui.cancel");
+        viewer.cannot("nothing_to_confirm", () -> works(viewer).confirm(viewer.player));
+        viewer.types("cromlech undo " + first);
+        helper.assertTrue(Component.translatable("cromlech.work.cancelled").equals(works(viewer).cancel(viewer.player)),
+                "Nothing to cancel");
+        viewer.cannot("nothing_to_confirm", () -> works(viewer).confirm(viewer.player));
+        // The last window is the one which counts
+        viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
+        viewer.types("cromlech undo " + first);
+        viewer.types("cromlech report");
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertBlockPresent(Blocks.STONE, WALL.east(MIDDLE + 1));
+        helper.assertFalse(isUndone(viewer, first), "It was undone");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** The player agreed with other changes. */
+    @GameTest
+    public void severalChangesAreAskedAboutAgainWhenOneMoreCame(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        Order third = viewer.can(() -> works(viewer).prepare(viewer.player, Order.Kind.APPLY, null));
+        viewer.can(() -> {
+            works(viewer).carryOut(viewer.player, third);
+            return null;
+        });
+        int last = works(viewer).history().all().stream().filter(entry -> entry.owner().equals(viewer.player.getUUID()))
+                .mapToInt(Entry::number).max().orElseThrow();
+        Works.Answer again = viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(again.outcome() == Works.Outcome.ASKED && again.chain().stream().map(Works.Step::number)
+                .toList().equals(List.of(last, both.getLast(), both.getFirst())), "Not asked again: " + again);
+        helper.assertBlockPresent(Blocks.STONE, WALL.east(MIDDLE + 1));
+        viewer.deop();
+        viewer.cannot("not_allowed", () -> works(viewer).confirm(viewer.player));
+        helper.runAfterDelay(3, () -> {
+            helper.assertBlockPresent(Blocks.STONE, WALL.east(MIDDLE + 1));
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    /** What is missing is told, and the player may still go on. */
+    @GameTest
+    public void aMissingBlockIsToldOnTheWay(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        helper.setBlock(WALL.east(MIDDLE), Blocks.AIR);
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.types("cromlech confirm");
+        helper.assertTrue(viewer.reads().contains("cromlech.report.changed_since"), "Reads " + viewer.reads());
+        helper.runAfterDelay(3, () -> {
+            helper.assertFalse(isUndone(viewer, both.getLast()), "It did not wait for the answer");
+            viewer.clicks("cromlech.work.yes");
+        });
+        helper.runAfterDelay(8, () -> {
+            assertOnlyAt(helper, 0);
+            helper.assertBlockPresent(Blocks.STONE, WALL);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void sayingNoOnTheWayLeavesTheRest(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        helper.setBlock(WALL.east(MIDDLE), Blocks.AIR);
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.types("cromlech confirm");
+        viewer.clicks("gui.cancel");
+        helper.runAfterDelay(3, () -> {
+            helper.assertFalse(isUndone(viewer, both.getLast()) || isUndone(viewer, both.getFirst()), "Undone");
+            helper.assertFalse(works(viewer).isAsked(viewer.player), "Asked about the rest");
+            // Nothing is left of it: this one goes alone
+            viewer.types("cromlech undo " + both.getLast());
+            viewer.clicks("cromlech.work.yes");
+        });
+        helper.runAfterDelay(8, () -> {
+            assertOnlyAt(helper, BY);
+            helper.assertFalse(isUndone(viewer, both.getFirst()), "It went on");
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void sayingNoToTheSecondOneTellsWhatIsDone(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        helper.setBlock(WALL, Blocks.GOLD_BLOCK);
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.types("cromlech confirm");
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(viewer.reads().contains("cromlech.report.changed_since"), "Reads " + viewer.reads());
+            viewer.clicks("gui.cancel");
+        });
+        helper.runAfterDelay(6, () -> {
+            helper.assertTrue(viewer.told().contains("cromlech.work.stopped"), "Told " + viewer.told());
+            helper.assertBlockPresent(Blocks.GOLD_BLOCK, WALL);
+            helper.assertBlockPresent(Blocks.STONE, WALL.east(BY));
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    /** Somebody is where only the first one goes, then where only the second one goes. */
+    @GameTest
+    public void eachOneWaitsUntilNobodyIsInside(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        Viewer other = Viewer.builder(helper);
+        other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(STAND.east(MIDDLE))));
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.runAfterDelay(5, () -> {
+            assertOnlyAt(helper, MIDDLE);
+            other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(STAND)));
+        });
+        helper.runAfterDelay(10, () -> {
+            assertOnlyAt(helper, BY);
+            other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        });
+        helper.runAfterDelay(17, () -> {
+            assertOnlyAt(helper, 0);
+            Viewer.leave(viewer, other);
+            helper.succeed();
+        });
+    }
+
+    @GameTest
+    public void cancellingOnTheWayLeavesTheRest(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        Viewer other = Viewer.builder(helper);
+        other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(STAND)));
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.runAfterDelay(5, () -> {
+            List<String> told = viewer.types("cromlech cancel");
+            helper.assertTrue(told.equals(List.of("cromlech.work.stopped")), "Told " + told);
+            other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        });
+        helper.runAfterDelay(10, () -> {
+            assertOnlyAt(helper, BY);
+            helper.assertTrue(works(viewer).cancel(viewer.player) == null, "Something is left");
+            Viewer.leave(viewer, other);
+            helper.succeed();
+        });
+    }
+
+    /** The building is not put back without what moved it meanwhile. */
+    @GameTest
+    public void whatIsDoneOnTheWayIsAskedAbout(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
+        Viewer other = Viewer.builder(helper);
+        other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(STAND.east(MIDDLE))));
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        viewer.types("cromlech report");
+        other.standAt(Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(3, 1, 7))));
+        helper.runAfterDelay(5, () -> {
+            assertOnlyAt(helper, BY);
+            viewer.forgetPackets();
+            Works.Answer applied = viewer.can(() -> works(viewer).confirm(viewer.player));
+            helper.assertTrue(applied.outcome() == Works.Outcome.DONE, "Not applied: " + applied);
+            helper.assertBlockPresent(Blocks.AIR, WALL.above().east(BY));
+        });
+        helper.runAfterDelay(10, () -> {
+            helper.assertTrue(viewer.reads().contains("cromlech.work.together"), "Reads " + viewer.reads());
+            helper.assertBlockPresent(Blocks.AIR, WALL.above());
+            helper.assertFalse(isUndone(viewer, both.getFirst()), "Undone");
+            viewer.forgetPackets();
+            works(viewer).decline(viewer.player);
+            helper.assertTrue(viewer.told().equals(List.of("cromlech.work.stopped")), "Told " + viewer.told());
+            viewer.cannot("nothing_to_confirm", () -> works(viewer).confirm(viewer.player));
+            Viewer.leave(viewer, other);
+            helper.succeed();
+        });
+    }
+
+    /** Moves from there to there what somebody else put there. */
+    private static int move(Viewer viewer, int from, int to) {
+        viewer.box(WALL.east(from), STAND.above().east(from));
+        viewer.edit(Edit.move(new BlockPos(to - from, 0, 0), false));
+        int number = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        assertOnlyAt(viewer.helper, to);
+        return number;
+    }
+
+    @GameTest
+    public void aQuestionAboutOneChangeBecomesAQuestionAboutSeveral(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Viewer other = Viewer.builder(helper);
+        viewer.decide("cromlech:manage", true);
+        int mine = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        helper.setBlock(WALL.east(BY), Blocks.GOLD_BLOCK);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.ASKED);
+        int theirs = move(other, BY, MIDDLE);
+        Works.Answer again = viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(
+                again.chain().equals(
+                        List.of(new Works.Step(theirs, Order.Kind.UNDO), new Works.Step(mine, Order.Kind.UNDO))),
+                "Not asked about both: " + again);
+        assertOnlyAt(helper, MIDDLE);
+        Viewer.leave(viewer, other);
+        helper.succeed();
+    }
+
+    /** The first ones are done already: the player agreed with more than what is left. */
+    @GameTest
+    public void whatSomebodyElseUndidMeanwhileIsNotAskedAgain(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        Viewer other = Viewer.builder(helper);
+        other.decide("cromlech:manage", true);
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.can(() -> works(other).request(other.player, Order.Kind.UNDO, both.getLast()));
+        Works.Answer done = viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(done.outcome() == Works.Outcome.DONE, "Is " + done);
+        assertOnlyAt(helper, 0);
+        Viewer.leave(viewer, other);
+        helper.succeed();
+    }
+
+    /** Somebody undid the first move without the second one, which was not theirs: there are two buildings then. */
+    @GameTest(maxTicks = 200)
+    public void oneChangeMayGoBackAndForth(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        Viewer other = Viewer.builder(helper);
+        int first = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        int second = move(other, BY, MIDDLE);
+        int third = move(viewer, MIDDLE, BY);
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        viewer.can(() -> works(viewer).request(viewer.player, Order.Kind.UNDO, first));
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.assertTrue(isUndone(viewer, first) && isUndone(viewer, third) && !isUndone(viewer, second), "Not so");
+        viewer.decide("cromlech:manage", true);
+        List<Order.Kind> kinds = ask(viewer, Order.Kind.REDO, third, List.of(second, first, second, third)).chain()
+                .stream().map(Works.Step::kind).toList();
+        helper.assertTrue(kinds.equals(List.of(Order.Kind.UNDO, Order.Kind.REDO, Order.Kind.REDO, Order.Kind.REDO)),
+                "To do: " + kinds);
+        viewer.types("cromlech redo " + third);
+        Set<String> warned = new HashSet<>();
+        helper.onEachTick(() -> {
+            if (!isUndone(viewer, third)) {
+                helper.assertFalse(isUndone(viewer, first) || isUndone(viewer, second), "Left out");
+                for (int place : new int[]{0, MIDDLE, BY})
+                    helper.assertBlockPresent(place == BY ? Blocks.STONE : Blocks.AIR, WALL.east(place));
+                // Two chests came to the same place: the one which was put back was empty
+                helper.assertTrue(warned.contains("cromlech.report.lost"), "Only warned of " + warned);
+                Viewer.leave(viewer, other);
+                helper.succeed();
+            } else if (works(viewer).isAsked(viewer.player)) {
+                warned.addAll(viewer.reads());
+                viewer.types("cromlech confirm");
+            }
+        });
+    }
+
+    @GameTest
+    public void aRefusalOnTheWayTellsWhatIsDone(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.forgetPackets();
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        viewer.deop();
+        helper.runAfterDelay(3, () -> {
+            assertOnlyAt(helper, BY);
+            List<String> told = viewer.told();
+            helper.assertTrue(told.contains("cromlech.refusal.not_allowed") && told.contains("cromlech.work.stopped"),
+                    "Told " + told);
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    /** Told before the first one, and not when half of it is done. */
+    @GameTest
+    public void aCopyOnTheWayNeedsItsPermission(GameTestHelper helper) {
+        Viewer viewer = prepareCopy(helper);
+        int copy = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        // The project stays with what was copied
+        viewer.box(WALL.east(BY), STAND.above().east(BY));
+        viewer.edit(Edit.move(new BlockPos(MIDDLE - BY, 0, 0), false));
+        int move = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        ask(viewer, Order.Kind.UNDO, copy, List.of(move, copy));
+        viewer.can(() -> works(viewer).confirm(viewer.player));
+        helper.runAfterDelay(5, () -> {
+            assertOnlyAt(helper, 0);
+            viewer.decide(COPY, false);
+            viewer.cannot("copy_not_allowed", () -> works(viewer).request(viewer.player, Order.Kind.REDO, move));
+            helper.assertFalse(works(viewer).isAsked(viewer.player), "It can be confirmed");
+            Viewer.leave(viewer);
+            helper.succeed();
+        });
+    }
+
+    /** Without the right to manage, nobody undoes what somebody else did. */
+    @GameTest
+    public void whatOthersDidAtTheSamePlaceStays(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        int mine = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        Viewer other = Viewer.builder(helper);
+        other.box(WALL.east(BY), WALL.east(BY).above());
+        other.edit(Edit.move(new BlockPos(MIDDLE - BY, 0, 0), false));
+        int theirs = request(other, Order.Kind.APPLY, Works.Outcome.ASKED).order().number();
+        viewer.can(() -> works(other).confirm(other.player));
+        helper.assertBlockPresent(Blocks.STONE, WALL.east(MIDDLE));
+        viewer.decide("cromlech:manage", true);
+        List<Integer> told = viewer.can(() -> works(viewer).request(viewer.player, Order.Kind.UNDO, mine)).chain()
+                .stream().map(Works.Step::number).toList();
+        helper.assertTrue(told.size() == 2 && told.getLast() == mine, "Together " + told);
+        viewer.decide("cromlech:manage", false);
+        Works.Answer alone = viewer.can(() -> works(viewer).request(viewer.player, Order.Kind.UNDO, mine));
+        helper.assertTrue(alone.outcome() == Works.Outcome.ASKED && alone.chain().isEmpty()
+                && !alone.order().report().changedSince().isEmpty(), "Alone: " + alone);
+        helper.assertFalse(isUndone(viewer, told.getFirst()), "Undone: " + theirs);
+        Viewer.leave(viewer, other);
+        helper.succeed();
+    }
+
+    @GameTest
+    public void theSamePlaceOfAnotherDimensionIsElsewhere(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        History history = works(viewer).history();
+        Entry here = history.get(both.getLast());
+        Project there = viewer.can(() -> viewer.workshop().create(viewer.actor(), null, Level.NETHER));
+        int number = history.nextNumber();
+        history.put(new Entry(number, history.nextStep(), here.owner(), here.ownerName(), 7, false, here.dataVersion(),
+                there, there, here.size(), here.place(), List.of()));
+        viewer.can(() -> viewer.workshop().open(viewer.actor(), here.after().name()));
+        ask(viewer, Order.Kind.UNDO, both.getFirst(), both.reversed());
+        viewer.edit(Edit.move(new BlockPos(1, 0, 0), false));
+        int last = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        List<Integer> over = history.get(last).over();
+        history.drop(number, null);
+        // The first one never was where it goes now
+        helper.assertTrue(over.equals(List.of(both.getLast())), "Over " + over + ", with " + number);
+        // What was undone by then does not count
+        request(viewer, Order.Kind.UNDO, Works.Outcome.DONE);
+        int instead = request(viewer, Order.Kind.APPLY, Works.Outcome.DONE).order().number();
+        helper.assertTrue(history.get(instead).over().equals(over), "Over " + history.get(instead).over());
+        ask(viewer, Order.Kind.REDO, last, List.of(instead, last));
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** As after a restart. */
+    @GameTest
+    public void theHistoryKnowsWhatGoesTogether(GameTestHelper helper) {
+        Viewer viewer = prepare(helper);
+        List<Integer> both = moveTwice(viewer);
+        History again = new History(
+                helper.getLevel().getServer().getWorldPath(LevelResource.ROOT).resolve("cromlech").resolve("history"),
+                KEPT, Long.MAX_VALUE);
+        for (int number : both) {
+            Entry entry = works(viewer).history().get(number);
+            helper.assertTrue(entry.equals(again.get(number)), again.get(number) + " and not " + entry);
+        }
+        helper.assertTrue(again.get(both.getLast()).over().contains(both.getFirst()), "Not one over the other");
+        helper.assertTrue(again.get(both.getLast()).place().meets(again.get(both.getFirst()).place()), "Apart");
         Viewer.leave(viewer);
         helper.succeed();
     }

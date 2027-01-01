@@ -7,6 +7,7 @@ import io.github.quentingimenez.cromlech.Cromlech;
 import io.github.quentingimenez.cromlech.Limits;
 import io.github.quentingimenez.cromlech.core.Cell;
 import io.github.quentingimenez.cromlech.core.CellSet;
+import io.github.quentingimenez.cromlech.core.Chain;
 import io.github.quentingimenez.cromlech.core.ChangeSet;
 import io.github.quentingimenez.cromlech.gui.Windows;
 import io.github.quentingimenez.cromlech.mixin.ChunkMapAccessor;
@@ -77,7 +78,36 @@ public final class Works {
         STARTED
     }
 
-    public record Answer(Outcome outcome, @Nullable Order order) {
+    /**
+     * @param chain
+     *            when the player has to agree with several changes at once, all of them in order
+     */
+    public record Answer(Outcome outcome, @Nullable Order order, List<Step> chain) {
+        Answer(Outcome outcome, @Nullable Order order) {
+            this(outcome, order, List.of());
+        }
+    }
+
+    /** One of several changes which go together. */
+    public record Step(int number, Order.Kind kind) {
+    }
+
+    /**
+     * @param steps
+     *            what is left to do
+     * @param done
+     *            how many were done before
+     */
+    private record Together(List<Step> steps, int done) {
+        Together next() {
+            return new Together(steps.subList(1, steps.size()), done + 1);
+        }
+
+        /** Somebody else may have done the first ones meanwhile. */
+        boolean endsWith(List<Step> fewer) {
+            int more = steps.size() - fewer.size();
+            return more >= 0 && steps.subList(more, steps.size()).equals(fewer);
+        }
     }
 
     /** What the disk must have before an entry is closed. */
@@ -119,6 +149,10 @@ public final class Works {
     private final History history;
     private final Map<UUID, Order> asked = new HashMap<>();
     private final Map<UUID, Order> waiting = new HashMap<>();
+    /** Several changes which go together, when the player has to agree first. */
+    private final Map<UUID, Together> askedTogether = new HashMap<>();
+    /** What is left of them once the player agreed: the first one is under way. To stop between two breaks nothing. */
+    private final Map<UUID, Together> chains = new HashMap<>();
     /** The large ones. Only the first one goes on. */
     final Deque<Job> jobs = new ArrayDeque<>();
     /** Done, but the disk does not have it yet. */
@@ -250,6 +284,7 @@ public final class Works {
     private Checked remember(ServerPlayer player, Checked checked) {
         Actor actor = Actor.of(player);
         Order order = checked.order();
+        askedTogether.remove(player.getUUID());
         if (!actor.canApply())
             return checked;
         if (order.before().isCopy() && !actor.canCopy()) {
@@ -266,8 +301,109 @@ public final class Works {
 
     public Answer request(ServerPlayer player, Order.Kind kind, @Nullable Integer number) throws Refusal {
         this.checkMayApply(player);
-        return this.request(player, this.ask(player, kind, number), null);
+        Request request = this.ask(player, kind, number);
+        List<Step> chain = request.entry() == null
+                ? List.of()
+                : this.chain(player, new Step(request.entry().number(), kind));
+        this.forgetChain(player);
+        return chain.size() > 1
+                ? this.askTogether(player, new Together(chain, 0))
+                : this.request(player, request, null);
     }
+
+    // --- Several changes which go together
+
+    /**
+     * The change which is asked for is the last one. What the others did is not theirs to undo: it stays. The same
+     * change may then go back and forth, to let an older one through.
+     */
+    private List<Step> chain(ServerPlayer player, Step asked) throws Refusal {
+        Entry target = this.ask(player, asked.kind(), asked.number()).entry();
+        boolean canManage = Actor.of(player).canManage();
+        List<Chain.Link> links = history.all().stream()
+                .filter(entry -> entry.before().dimension().equals(target.before().dimension())
+                        && (canManage || entry.owner().equals(player.getUUID())))
+                .map(Entry::link).toList();
+        Set<Integer> undone = new HashSet<>();
+        links.stream().filter(Chain.Link::isUndone).map(Chain.Link::number).forEach(undone::add);
+        List<Step> steps = new ArrayList<>();
+        for (int number : Chain.of(target.link(), links))
+            if (undone.remove(number))
+                steps.add(new Step(number, Order.Kind.REDO));
+            else {
+                undone.add(number);
+                steps.add(new Step(number, Order.Kind.UNDO));
+            }
+        return steps;
+    }
+
+    /** What can be refused from the start is not refused in the middle. */
+    private Answer askTogether(ServerPlayer player, Together together) throws Refusal {
+        for (Step step : together.steps()) {
+            Request now = this.ask(player, history.get(step.number()).back(), step.number());
+            checkMayCopy(player, new Request(step.kind(), now.level(), now.project(), now.entry()));
+        }
+        this.giveUp(player);
+        this.forgetChain(player);
+        askedTogether.put(player.getUUID(), together);
+        return new Answer(Outcome.ASKED, null, together.steps());
+    }
+
+    private void forgetChain(ServerPlayer player) {
+        askedTogether.remove(player.getUUID());
+        chains.remove(player.getUUID());
+    }
+
+    /** What the player agreed with, unless something else came at the same place since: they are asked again. */
+    private Answer start(ServerPlayer player, Together agreed) throws Refusal {
+        try {
+            List<Step> steps = this.chain(player, agreed.steps().getLast());
+            if (!agreed.endsWith(steps))
+                return this.askTogether(player, new Together(steps, agreed.done()));
+            chains.put(player.getUUID(), new Together(steps, agreed.done()));
+            Step next = steps.getFirst();
+            return this.request(player, this.ask(player, next.kind(), next.number()), null);
+        } catch (Refusal refusal) {
+            chains.remove(player.getUUID());
+            tellStopped(player, agreed.done());
+            throw refusal;
+        }
+    }
+
+    /** Once the one before is over. When it was refused or given up, the rest is not done either. */
+    private void goOn(UUID id) {
+        ServerPlayer player = server.getPlayerList().getPlayer(id);
+        if (player == null) {
+            chains.remove(id);
+            return;
+        }
+        if (asked.containsKey(id) || waiting.containsKey(id) || this.isBusy(player))
+            return;
+        Together before = chains.remove(id);
+        Entry now = history.get(before.steps().getFirst().number());
+        if (now == null || now.back() == before.steps().getFirst().kind()) {
+            tellStopped(player, before.done());
+            return;
+        }
+        if (before.steps().size() == 1)
+            return;
+        try {
+            Windows.showAnswer(player, this.start(player, before.next()));
+        } catch (Refusal refusal) {
+            player.sendSystemMessage(refusal.getReason().copy().withStyle(ChatFormatting.RED));
+        }
+    }
+
+    private static Component stopped(int done) {
+        return Component.translatable("cromlech.work.stopped", done);
+    }
+
+    private static void tellStopped(ServerPlayer player, int done) {
+        if (done > 0)
+            player.sendOverlayMessage(stopped(done));
+    }
+
+    // --- One change
 
     /**
      * @param told
@@ -282,7 +418,7 @@ public final class Works {
             return this.queue(player, request, Job.Goal.CARRY_OUT, told);
         }
         boolean isAsTold = told != null && order.isAsTold(told);
-        this.cancel(player);
+        this.giveUp(player);
         if (request.kind() == Order.Kind.APPLY)
             workshop.checkShown(player, order.changes());
         if (this.mayStart(player, order, isAsTold)) {
@@ -314,7 +450,7 @@ public final class Works {
         ChangeSet<Content> shown = goal != Job.Goal.LOOK && request.kind() == Order.Kind.APPLY
                 ? workshop.shown(player)
                 : null;
-        this.cancel(player);
+        this.giveUp(player);
         if (jobs.stream().anyMatch(job -> job.isOf(player.getUUID())))
             throw new Refusal("still_working");
         jobs.add(new Job(this, server, player.getUUID(), request, goal, told, shown));
@@ -323,10 +459,20 @@ public final class Works {
 
     /** The player agrees with what they were told, and only with that. */
     public Answer confirm(ServerPlayer player) throws Refusal {
+        Together together = askedTogether.remove(player.getUUID());
+        if (together != null)
+            return this.start(player, together);
         Order told = asked.get(player.getUUID());
         if (told == null)
             throw new Refusal("nothing_to_confirm");
         this.checkMayApply(player);
+        if (told.kind() != Order.Kind.APPLY) {
+            Together agreed = chains.getOrDefault(player.getUUID(),
+                    new Together(List.of(new Step(told.number(), told.kind())), 0));
+            List<Step> now = this.chain(player, agreed.steps().getLast());
+            if (!agreed.endsWith(now))
+                return this.askTogether(player, new Together(now, agreed.done()));
+        }
         return this.request(player,
                 this.ask(player, told.kind(), told.kind() == Order.Kind.APPLY ? null : (Integer) told.number()), told);
     }
@@ -361,7 +507,7 @@ public final class Works {
 
     /** Whether the player has a question to answer. */
     public boolean isAsked(ServerPlayer player) {
-        return asked.containsKey(player.getUUID());
+        return asked.containsKey(player.getUUID()) || askedTogether.containsKey(player.getUUID());
     }
 
     /** Whether a large change of the player is under way, or waits for its turn. */
@@ -372,10 +518,28 @@ public final class Works {
     /** The answer to a question is no. What already waits still does. */
     public void decline(ServerPlayer player) {
         asked.remove(player.getUUID());
+        Together together = askedTogether.remove(player.getUUID());
+        if (together != null)
+            tellStopped(player, together.done());
     }
 
-    /** Whether there was something to cancel. */
-    public boolean cancel(ServerPlayer player) {
+    /** What became of it, or nothing when there was nothing to cancel. */
+    public @Nullable Component cancel(ServerPlayer player) {
+        Together question = askedTogether.get(player.getUUID());
+        Together underWay = chains.get(player.getUUID());
+        this.forgetChain(player);
+        boolean wasGivenUp = this.giveUp(player);
+        if (!wasGivenUp && question == null && underWay == null)
+            return null;
+        int done = question != null ? question.done() : underWay != null ? underWay.done() : 0;
+        // What is being written goes to its end
+        if (underWay != null && (!wasGivenUp || this.isBusy(player)))
+            done++;
+        return done > 0 ? stopped(done) : Component.translatable("cromlech.work.cancelled");
+    }
+
+    /** Only the change which is asked for, which waits or which is worked out. */
+    private boolean giveUp(ServerPlayer player) {
         boolean wasAsked = asked.remove(player.getUUID()) != null;
         boolean wasWaiting = waiting.remove(player.getUUID()) != null;
         boolean wasStarted = jobs.removeIf(job -> job.isOf(player.getUUID()) && job.cancel());
@@ -383,7 +547,8 @@ public final class Works {
     }
 
     public void leave(ServerPlayer player) {
-        this.cancel(player);
+        this.forgetChain(player);
+        this.giveUp(player);
     }
 
     /** It goes away by itself: told again as long as it waits. */
@@ -425,10 +590,18 @@ public final class Works {
                         + 1);
         Entry entry = old == null
                 ? new Entry(order.number(), step, player.getUUID(), player.getPlainTextName(), now, false, version(),
-                        order.before(), order.after(), order.changes().changes().size() + order.extras().rooms().size())
+                        order.before(), order.after(), order.changes().changes().size() + order.extras().rooms().size(),
+                        order.space().footprint(), this.doneAt(order))
                 : old.flipped(step, now);
         return new Numbered(order,
                 new Saved(entry, order.changes(), order.decorations(), order.space(), order.extras()), old, chunks);
+    }
+
+    private List<Integer> doneAt(Order order) {
+        return history.all().stream()
+                .filter(entry -> !entry.isUndone() && entry.before().dimension().equals(order.before().dimension())
+                        && entry.place().meets(order.space().footprint()))
+                .map(Entry::number).toList();
     }
 
     /** All of it, now. */
@@ -496,6 +669,7 @@ public final class Works {
         if (!jobs.isEmpty() && jobs.getFirst().tick())
             jobs.removeFirst();
         jobs.stream().skip(1).forEach(Job::tellItWaits);
+        List.copyOf(chains.keySet()).forEach(this::goOn);
         // Its file may be about to change: it is closed later
         if (!jobs.isEmpty() && jobs.getFirst().isSavedOrWritten())
             return;

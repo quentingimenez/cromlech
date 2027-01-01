@@ -123,7 +123,10 @@ final class Preparation {
             if (!from.contains(cell) && !to.contains(cell))
                 ground.add(cell);
         // What is copied stays as it is
-        return new Space(project.isCopy() ? List.of(to, ground) : List.of(from, to, ground));
+        Space space = new Space(project.isCopy() ? List.of(to, ground) : List.of(from, to, ground));
+        // Not on the thread of the server, which needs it later
+        space.footprint();
+        return space;
     }
 
     // --- To go back

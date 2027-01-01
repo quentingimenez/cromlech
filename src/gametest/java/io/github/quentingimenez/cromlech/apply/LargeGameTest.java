@@ -32,6 +32,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.SectionPos;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestSequence;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundShowDialogPacket;
 import net.minecraft.network.protocol.game.ClientboundSectionBlocksUpdatePacket;
@@ -451,6 +452,58 @@ public class LargeGameTest {
         site.thenEnd();
     }
 
+    /** One large change after the other, each over several ticks. */
+    @GameTest(maxTicks = 8000)
+    public void largeChangesGoBackTogether(GameTestHelper helper) {
+        Site site = new Site(helper);
+        Viewer viewer = site.viewer;
+        BlockPos middle = new BlockPos(0, 0, 20);
+        AtomicReference<Integer> first = new AtomicReference<>();
+        site.then(() -> {
+            site.remember();
+            viewer.edit(Edit.move(BY, false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            first.set(last(site, site.works()));
+            viewer.edit(Edit.move(middle.subtract(BY), false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            helper.assertTrue(site.isWhole(middle) && !site.isWhole(BY), "Not moved twice");
+            Works.Answer answer = viewer.can(() -> site.works().request(viewer.player, Order.Kind.UNDO, first.get()));
+            helper.assertTrue(answer.outcome() == Works.Outcome.ASKED && answer.chain().size() == 2, "Is " + answer);
+            helper.assertTrue(viewer.can(() -> site.works().confirm(viewer.player)).outcome() == Works.Outcome.STARTED,
+                    "Done at once");
+        }).thenWait("both",
+                () -> site.works().history().get(first.get()).isUndone() && !site.works().isBusy(viewer.player))
+                .then(() -> {
+                    site.isAsBefore();
+                    helper.assertTrue(site.works().cancel(viewer.player) == null, "Something is left");
+                });
+        site.thenEnd();
+    }
+
+    /** What is being written goes to its end, and the player knows it. */
+    @GameTest(maxTicks = 8000)
+    public void cancellingWhileBlocksChangeStopsTheNextOnes(GameTestHelper helper) {
+        Site site = new Site(helper);
+        Viewer viewer = site.viewer;
+        BlockPos middle = new BlockPos(0, 0, 20);
+        AtomicReference<Integer> first = new AtomicReference<>();
+        site.then(() -> viewer.edit(Edit.move(BY, false))).thenRequest(Order.Kind.APPLY).then(() -> {
+            first.set(last(site, site.works()));
+            viewer.edit(Edit.move(middle.subtract(BY), false));
+        }).thenRequest(Order.Kind.APPLY).then(() -> {
+            viewer.can(() -> site.works().request(viewer.player, Order.Kind.UNDO, first.get()));
+            viewer.can(() -> site.works().confirm(viewer.player));
+            site.slowDown();
+        }).thenWait("some blocks", site::isWriting).then(() -> {
+            Component told = site.works().cancel(viewer.player);
+            helper.assertTrue(Component.translatable("cromlech.work.stopped", 1).equals(told), "Told " + told);
+        }).thenWait("work", () -> !site.works().isBusy(viewer.player)).then(() -> {
+            site.isMoved(true);
+            helper.assertFalse(site.works().history().get(first.get()).isUndone(), "It went on");
+        });
+        site.thenEnd();
+    }
+
     /** What falls, slides, grows or decays waits too, and what comes from outside is not lost. */
     @GameTest(maxTicks = 8000)
     public void whatMovesWaits(GameTestHelper helper) {
@@ -826,7 +879,7 @@ public class LargeGameTest {
         site.then(() -> {
             viewer.edit(Edit.move(BY, false));
             viewer.can(() -> site.works().request(viewer.player, Order.Kind.APPLY, null));
-            helper.assertTrue(site.works().cancel(viewer.player), "Nothing to cancel");
+            helper.assertTrue(site.works().cancel(viewer.player) != null, "Nothing to cancel");
             helper.assertFalse(site.works().isBusy(viewer.player), "Still there");
             viewer.can(() -> site.works().request(viewer.player, Order.Kind.APPLY, null));
             // The rights are gone before it starts

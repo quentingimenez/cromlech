@@ -102,7 +102,10 @@ Le navire plus haut part sans la mer et sans son quai.
 serait perdu ou ne tiendrait plus.
 
 `/cromlech undo` remet tout en place, même après un redémarrage, et `/cromlech history` permet de choisir un changement plus
-ancien. Si quelqu'un a construit là depuis, il vous le dit avant de l'enlever.
+ancien. Si quelqu'un a construit là depuis, ou a enlevé quelque chose, il vous le dit avant de continuer.
+
+Quand un bâtiment a encore bougé depuis, annuler seulement le premier déplacement le laisserait à deux endroits. Le mod donne la
+liste des changements suivants au même endroit, et les annule tous une fois que vous êtes d'accord. Les refaire marche pareil.
 
 ## Une maison ou tout un quartier
 

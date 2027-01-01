@@ -328,9 +328,10 @@ public final class CromlechCommand {
                 .executes(run((workshop, player, context) -> answer(player, workshop.works().confirm(player)))));
         root.then(literal("cancel").requires(CromlechPermission.APPLY.toRequirement())
                 .executes(run((workshop, player, context) -> {
-                    if (!workshop.works().cancel(player))
+                    Component told = workshop.works().cancel(player);
+                    if (told == null)
                         throw new Refusal("nothing_to_cancel");
-                    return text("work.cancelled");
+                    return told;
                 })));
         root.then(literal("history").requires(CromlechPermission.APPLY.toRequirement())
                 .executes(run((workshop, player, context) -> {
