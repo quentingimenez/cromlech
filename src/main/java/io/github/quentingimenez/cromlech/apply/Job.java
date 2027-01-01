@@ -24,6 +24,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Util;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 
@@ -216,13 +217,14 @@ final class Job {
         // Its number is taken from now on
         works.history().put(next.saved().entry());
         numbered = next;
+        // Not where changes are worked out: this may wait for the server, which waits for the file when it stops
         saving = CompletableFuture.runAsync(() -> {
             try {
                 works.history().writeFile(next.saved());
             } catch (IOException exception) {
                 throw new UncheckedIOException(exception);
             }
-        }, Study.WORKS);
+        }, Util.ioPool());
     }
 
     private void startToWrite(CompletableFuture<Void> written) {
