@@ -108,15 +108,24 @@ public interface Edit {
         return project -> project.withChosenShape(kind);
     }
 
-    /** From the box to the polygon, and back. Once it is what the points tell, they decide again. */
-    static Edit otherShape() {
+    /** The next shape the points can draw. Once it is what they tell, they decide again. */
+    static Edit nextShape() {
         return project -> {
-            ShapeKind other = project.kind() == ShapeKind.BOX ? ShapeKind.POLYGON : ShapeKind.BOX;
-            // Otherwise the outline would disappear
-            if (other == ShapeKind.POLYGON)
-                Selection.checkPolygon(project.corners());
-            Project told = project.withChosenShape(Optional.empty());
-            return told.kind() == other ? told : project.withChosenShape(Optional.of(other));
+            ShapeKind[] kinds = ShapeKind.values();
+            Refusal refusal = null;
+            for (int step = 1; step < kinds.length; step++) {
+                ShapeKind next = kinds[(project.kind().ordinal() + step) % kinds.length];
+                try {
+                    // Otherwise the outline would disappear
+                    Selection.corners(project, next);
+                } catch (Refusal impossible) {
+                    refusal = refusal == null ? impossible : refusal;
+                    continue;
+                }
+                Project told = project.withChosenShape(Optional.empty());
+                return told.kind() == next ? told : project.withChosenShape(Optional.of(next));
+            }
+            throw refusal;
         };
     }
 

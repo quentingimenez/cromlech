@@ -239,6 +239,7 @@ public final class Wand {
             return Component.translatable("cromlech.point.added", count, pos.toShortString());
         String key = switch (project.kind()) {
             case BOX -> "cromlech.point.added.box";
+            case STRAIGHT -> "cromlech.point.added.straight";
             case POLYGON -> "cromlech.point.added.polygon";
         };
         return Component.translatable(key, count, pos.toShortString());
@@ -308,6 +309,7 @@ public final class Wand {
     public static Component shapeText(ShapeKind kind) {
         return switch (kind) {
             case BOX -> Component.translatable("cromlech.shape.box");
+            case STRAIGHT -> Component.translatable("cromlech.shape.straight");
             case POLYGON -> Component.translatable("cromlech.shape.polygon");
         };
     }

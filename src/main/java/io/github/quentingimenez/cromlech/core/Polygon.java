@@ -50,13 +50,13 @@ public final class Polygon {
         if (!check(corners).equals(Optional.of(Problem.CROSSED)))
             return corners;
         List<Column> around = around(corners);
-        return around.size() == corners.size() ? around : corners;
-    }
-
-    /** Whether some points draw a polygon by themselves. One which is too large is still what they draw. */
-    public static boolean isDrawnBy(List<Column> points) {
-        Optional<Problem> problem = check(corners(points));
-        return problem.isEmpty() || problem.get() == Problem.TOO_LARGE;
+        if (around.size() < corners.size())
+            return corners;
+        // From the first one towards the earliest of its two neighbours: the same once the points are turned
+        Collections.rotate(around, -around.indexOf(corners.getFirst()));
+        if (corners.indexOf(around.get(1)) > corners.indexOf(around.getLast()))
+            Collections.reverse(around.subList(1, around.size()));
+        return around;
     }
 
     /** The ones with none further out, in order. They must not be all on one line. */
@@ -103,10 +103,15 @@ public final class Polygon {
 
     /** How large it is, without going through its columns. There are at least as many. */
     public static long area(List<Column> corners) {
+        return Math.abs(twiceArea(corners)) / 2;
+    }
+
+    /** Positive when what is inside is on the positive side of each line. */
+    static long twiceArea(List<Column> corners) {
         long twice = 0;
         for (int i = 0; i < corners.size(); i++)
             twice += side(corners.getFirst(), corners.get(i), next(corners, i));
-        return Math.abs(twice) / 2;
+        return twice;
     }
 
     private static int min(List<Column> corners, ToIntFunction<Column> axis) {
@@ -121,12 +126,12 @@ public final class Polygon {
         return max(corners, axis) - (long) min(corners, axis) + 1;
     }
 
-    private static Column next(List<Column> corners, int i) {
+    static Column next(List<Column> corners, int i) {
         return corners.get((i + 1) % corners.size());
     }
 
     /** Positive on one side of the line from a to b, negative on the other one. */
-    private static long side(Column a, Column b, Column point) {
+    static long side(Column a, Column b, Column point) {
         return (b.x() - (long) a.x()) * (point.z() - (long) a.z())
                 - (b.z() - (long) a.z()) * (point.x() - (long) a.x());
     }
@@ -138,7 +143,7 @@ public final class Polygon {
             Column b = next(corners, i);
             // The next side starts where this one stops: it only has to go elsewhere
             Column after = next(corners, i + 1);
-            if (side(a, b, after) == 0 && isBackwards(a, b, after))
+            if (isBackwards(a, b, after))
                 return true;
             for (int j = i + 2; j < count; j++)
                 if ((j + 1) % count != i && meet(a, b, corners.get(j), next(corners, j)))
@@ -148,11 +153,11 @@ public final class Polygon {
     }
 
     private static boolean isBackwards(Column a, Column b, Column after) {
-        return (b.x() - (long) a.x()) * (after.x() - (long) b.x())
+        return side(a, b, after) == 0 && (b.x() - (long) a.x()) * (after.x() - (long) b.x())
                 + (b.z() - (long) a.z()) * (after.z() - (long) b.z()) < 0;
     }
 
-    private static boolean meet(Column a, Column b, Column c, Column d) {
+    static boolean meet(Column a, Column b, Column c, Column d) {
         return Long.signum(side(a, b, c)) * Long.signum(side(a, b, d)) <= 0
                 && Long.signum(side(c, d, a)) * Long.signum(side(c, d, b)) <= 0 && overlap(a.x(), b.x(), c.x(), d.x())
                 && overlap(a.z(), b.z(), c.z(), d.z());

@@ -10,6 +10,7 @@ import io.github.quentingimenez.cromlech.core.ColumnSet;
 import io.github.quentingimenez.cromlech.core.Layers;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Polygon;
+import io.github.quentingimenez.cromlech.core.Straight;
 import io.github.quentingimenez.cromlech.project.Height;
 import io.github.quentingimenez.cromlech.project.Project;
 import io.github.quentingimenez.cromlech.project.ShapeKind;
@@ -147,9 +148,9 @@ public record Selection(Shape shape, Set<Cell> cells) {
     }
 
     private static Set<Column> columns(Project project, Scene scene, int largestVolume) throws Refusal {
-        List<Column> corners = project.corners();
-        if (project.kind() == ShapeKind.POLYGON) {
-            checkPolygon(corners);
+        ShapeKind kind = project.kind();
+        List<Column> corners = corners(project, kind);
+        if (kind != ShapeKind.BOX) {
             // Before it is told to be too far: no walk would help
             if (Polygon.area(corners) > largestVolume)
                 throw new TooLarge("polygon.too_large");
@@ -175,10 +176,17 @@ public record Selection(Shape shape, Set<Cell> cells) {
         return columns;
     }
 
-    static void checkPolygon(List<Column> corners) throws Refusal {
+    /** The corners of a shape, or why the points do not draw it. */
+    static List<Column> corners(Project project, ShapeKind kind) throws Refusal {
+        List<Column> corners = project.corners();
+        if (kind == ShapeKind.BOX)
+            return corners;
         Optional<Polygon.Problem> problem = Polygon.check(corners);
         if (problem.isPresent())
             throw new Refusal("polygon." + problem.get().name().toLowerCase(Locale.ROOT));
+        return kind == ShapeKind.POLYGON
+                ? corners
+                : Straight.around(corners).orElseThrow(() -> new Refusal("straight.unclear"));
     }
 
     private static void checkLoaded(Scene scene, List<Column> corners) throws Refusal {

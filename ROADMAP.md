@@ -6,7 +6,7 @@ Where Cromlech stands, what comes next, and the choices already made. What the m
 ## Done
 
 1. The project, `verify`, the CI and the workspace.
-2. Shapes: box and polygon, chosen from the points unless the player says otherwise.
+2. Shapes: box, straight sides and polygon. The points tell between the first two unless the player says otherwise.
 3. Projects, wand, commands, outlines.
 4. The preview, before and after, which only the player sees.
 5. Report, apply, undo, redo, history, and recovery after a crash.

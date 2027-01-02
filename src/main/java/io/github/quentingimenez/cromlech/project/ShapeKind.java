@@ -10,7 +10,9 @@ import net.minecraft.util.StringRepresentable;
 public enum ShapeKind implements StringRepresentable {
     /** Everything between the furthest points. */
     BOX("box"),
-    /** The points are the corners of a polygon seen from above. */
+    /** The sides follow the blocks from point to point, and turn where they would be askew. */
+    STRAIGHT("straight"),
+    /** The points are the corners of a polygon seen from above, with sides which may be askew. */
     POLYGON("polygon");
 
     public static final Codec<ShapeKind> CODEC = StringRepresentable.fromEnum(ShapeKind::values);

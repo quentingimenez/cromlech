@@ -128,31 +128,52 @@ public class ProjectGameTest {
         });
     }
 
+    private static void addPoint(Viewer viewer, int x, int y, int z) {
+        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(viewer.helper, x, y, z)));
+    }
+
+    private static void checkColumns(Viewer viewer, int count) {
+        int found = selection(viewer).columns().size();
+        viewer.helper.assertTrue(found == count, found + " columns and not " + count);
+    }
+
     /** Nobody has to say what the points draw. */
     @GameTest
     public void thePointsTellTheShape(GameTestHelper helper) {
         helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
         Viewer viewer = Viewer.builder(helper);
-        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 1));
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 3));
         checkShape(viewer, ShapeKind.BOX, false);
 
-        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 1, 1, 6)));
-        checkShape(viewer, ShapeKind.POLYGON, false);
-        helper.assertTrue(selection(viewer).cells().contains(cell(helper, 2, 1, 2)), "The middle is out");
-        helper.assertFalse(selection(viewer).cells().contains(cell(helper, 6, 1, 6)), "Still a box");
+        // An L, with sides along the blocks
+        addPoint(viewer, 3, 1, 6);
+        checkShape(viewer, ShapeKind.STRAIGHT, false);
+        checkColumns(viewer, 6 * 3 + 3 * 3);
+        helper.assertTrue(selection(viewer).cells().contains(cell(helper, 6, 1, 1)), "The end of the L is out");
+        helper.assertFalse(selection(viewer).cells().contains(cell(helper, 4, 1, 4)), "The hollow of the L is in");
 
         // Over a corner: it only tells how high
-        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 1, 3, 1)));
-        checkShape(viewer, ShapeKind.POLYGON, false);
+        addPoint(viewer, 1, 3, 1);
+        checkShape(viewer, ShapeKind.STRAIGHT, false);
         helper.assertTrue(selection(viewer).top() == cell(helper, 0, 3, 0).y(), "Not as high as its points");
-        helper.assertFalse(selection(viewer).cells().contains(cell(helper, 6, 1, 6)), "A box once higher");
+        checkColumns(viewer, 6 * 3 + 3 * 3);
 
         // Around them, but in no order: no outline can be told from them
-        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 6, 1, 6)));
-        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 3, 1, 2)));
-        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 3, 1, 5)));
+        addPoint(viewer, 6, 1, 6);
+        addPoint(viewer, 4, 1, 3);
         checkShape(viewer, ShapeKind.BOX, false);
-        helper.assertTrue(selection(viewer).columns().size() == 6 * 6, "Not everything between the points");
+        checkColumns(viewer, 6 * 6);
+        viewer.withProject(project -> viewer.cannot("polygon.crossed", () -> Edit.nextShape().apply(project)));
+
+        // Only diagonals can follow these
+        viewer.edit(Edit.clearPoints());
+        for (int[] point : new int[][]{{4, 5}, {1, 5}, {6, 8}, {3, 2}})
+            addPoint(viewer, point[0], 1, point[1]);
+        checkShape(viewer, ShapeKind.BOX, false);
+        viewer.withProject(project -> viewer.cannot("straight.unclear",
+                () -> viewer.workshop().plan(project.withChosenShape(Optional.of(ShapeKind.STRAIGHT)))));
+        viewer.edit(Edit.nextShape());
+        checkShape(viewer, ShapeKind.POLYGON, true);
 
         viewer.edit(Edit.clearPoints());
         checkShape(viewer, ShapeKind.BOX, false);
@@ -165,7 +186,7 @@ public class ProjectGameTest {
     public void theShapeChangesWithAKey(GameTestHelper helper) {
         helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
         Viewer viewer = Viewer.builder(helper);
-        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 1));
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 3));
         viewer.player.setItemInHand(InteractionHand.MAIN_HAND, Wand.create());
         viewer.player.setShiftKeyDown(true);
         helper.assertTrue(
@@ -179,19 +200,24 @@ public class ProjectGameTest {
         helper.assertTrue(viewer.told().equals(List.of("cromlech.refusal.polygon.too_few")), "Told " + viewer.told());
         checkShape(viewer, ShapeKind.BOX, false);
 
-        viewer.edit(Edit.addPoint(place(helper, 1, 1, 6), helper.getLevel().dimension()));
+        addPoint(viewer, 3, 1, 6);
+        viewer.forgetPackets();
+        swap(viewer);
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.shape.polygon")), "Told " + viewer.told());
+        checkShape(viewer, ShapeKind.POLYGON, true);
+        helper.assertFalse(selection(viewer).cells().contains(cell(helper, 6, 1, 1)), "No diagonal");
         viewer.forgetPackets();
         swap(viewer);
         helper.assertTrue(viewer.told().equals(List.of("cromlech.shape.box")), "Told " + viewer.told());
         helper.assertTrue(Wand.isHeldBy(viewer.player), "The wand changed hand");
         helper.assertTrue(viewer.workshop().mode(viewer.player.getUUID()) == PreviewMode.BEFORE, "It looks at after");
         checkShape(viewer, ShapeKind.BOX, true);
-        helper.assertTrue(selection(viewer).columns().size() == 6 * 6, "Not a box");
+        checkColumns(viewer, 6 * 6);
         // The same points, but not the same blocks
         viewer.withProject(project -> helper.assertFalse(project.isWhere(project.withChosenShape(Optional.empty())),
                 "The same as an outline"));
         // What the player said stays, whatever they add
-        viewer.edit(Edit.addPoint(place(helper, 0, 1, 3), helper.getLevel().dimension()));
+        addPoint(viewer, 0, 1, 3);
         checkShape(viewer, ShapeKind.BOX, true);
 
         viewer.workshop().hide(viewer.player);
@@ -199,27 +225,27 @@ public class ProjectGameTest {
         viewer.forgetPackets();
         swap(viewer);
         helper.assertTrue(Previews.countDrawn(viewer.player) > 0, "The new shape is not drawn");
-        helper.assertTrue(viewer.told().equals(List.of("cromlech.shape.polygon")), "Told " + viewer.told());
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.shape.straight")), "Told " + viewer.told());
         // As the points tell: they decide again
-        checkShape(viewer, ShapeKind.POLYGON, false);
+        checkShape(viewer, ShapeKind.STRAIGHT, false);
 
         // A new selection starts without what was said for the last one
         swap(viewer);
-        checkShape(viewer, ShapeKind.BOX, true);
+        checkShape(viewer, ShapeKind.POLYGON, true);
         viewer.edit(Edit.clearPoints());
         checkShape(viewer, ShapeKind.BOX, false);
 
         // After, sneaking is only flying down
-        viewer.edit(Edit.addPoint(place(helper, 1, 1, 1), helper.getLevel().dimension()));
-        viewer.edit(Edit.addPoint(place(helper, 6, 1, 1), helper.getLevel().dimension()));
-        viewer.edit(Edit.addPoint(place(helper, 1, 1, 6), helper.getLevel().dimension()));
+        addPoint(viewer, 1, 1, 1);
+        addPoint(viewer, 6, 1, 3);
+        addPoint(viewer, 3, 1, 6);
         viewer.can(() -> {
             viewer.workshop().look(viewer.player, PreviewMode.AFTER);
             return null;
         });
         swap(viewer);
         helper.assertTrue(viewer.workshop().mode(viewer.player.getUUID()) == PreviewMode.BEFORE, "Still after");
-        checkShape(viewer, ShapeKind.POLYGON, false);
+        checkShape(viewer, ShapeKind.STRAIGHT, false);
         Viewer.leave(viewer);
         helper.succeed();
     }
@@ -234,7 +260,7 @@ public class ProjectGameTest {
         saved.addProperty("shape", "box");
         Project read = Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
         helper.assertTrue(read.equals(project), "Read: " + read);
-        helper.assertTrue(read.kind() == ShapeKind.POLYGON, "Still a box");
+        helper.assertTrue(read.kind() == ShapeKind.STRAIGHT, "Still a box");
         Viewer.leave(viewer);
         helper.succeed();
     }

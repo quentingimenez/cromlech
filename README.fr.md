@@ -71,15 +71,15 @@ Tant que vous n'appliquez pas, vous seul le voyez. Rien à installer pour les jo
 | Accroupi + clic droit sur un point | Le prendre, puis le poser ailleurs |
 | Accroupi + clic gauche sur un bloc | Laisser ce bloc de côté, ou le reprendre |
 | Échanger les mains (F) | Passer d'avant à après |
-| Accroupi + échanger les mains (F) | Passer d'une boîte à un contour, et inversement |
+| Accroupi + échanger les mains (F) | Changer la forme : côtés droits, diagonales ou boîte |
 | Clic droit dans l'air | Prendre le contour, ou le bâtiment dans la vue après : la molette le pousse là où vous regardez |
 
 Pour regarder l'après, il faut pouvoir voler : mode créatif ou spectateur. Tout a aussi sa [commande](#commandes).
 
 ## Choisir exactement ce qui bouge
 
-- **Une boîte ou n'importe quel contour** : deux coins font une boîte, et dès le troisième le contour suit vos points autour d'un
-  bâtiment biscornu. Ce n'est pas ce que vous voulez ? Accroupi + F le change aussitôt.
+- **Une boîte ou n'importe quel contour** : deux coins font une boîte, et trois suffisent pour un bâtiment en L. Les côtés restent
+  droits, le long des blocs, et chaque point précise le contour. Accroupi + F passe aussitôt aux diagonales ou à une boîte.
 - **La bonne hauteur** : elle monte toute seule jusqu'à la première couche vide, ou va d'où à où vous le dites.
 - **Pas l'eau, pas les arbres** : `/cromlech ignore minecraft:water` laisse un bloc en place partout, et toute une famille avec son
   tag, comme `#minecraft:leaves`.
@@ -149,7 +149,7 @@ Elles commencent toutes par `/cromlech`.
 | `wand` | Donne la baguette |
 | `new [nom]`, `open <nom>`, `list`, `delete <nom>` | Vos projets |
 | `share <joueur>`, `unshare <joueur>` | Laisse quelqu'un regarder le projet |
-| `auto`, `box`, `polygon` | Ce que dessinent les points : choisi d'après eux, tout ce qui est entre eux, ou le contour dont ils sont les coins |
+| `auto`, `straight`, `polygon`, `box` | Ce que dessinent les points : choisi d'après eux, côtés droits, diagonales, ou tout ce qui est entre eux |
 | `point [x y z]`, `point remove [numéro]`, `point clear` | Les points sans la baguette |
 | `height <bas> <haut>`, `height auto` | D'où à où |
 | `ignore <bloc>`, `unignore <bloc>` | Laisse un bloc ou un tag en place |
