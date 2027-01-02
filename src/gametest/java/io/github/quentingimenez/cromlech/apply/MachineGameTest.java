@@ -258,7 +258,10 @@ public class MachineGameTest {
     /** Some machines never stop: they do not have to work while the other tests run. */
     private static void end(GameTestHelper helper, List<Viewer> viewers) {
         viewers.forEach(Viewer::leave);
-        FORCED.remove(helper).forEach(chunk -> helper.getLevel().setChunkForced(chunk.x(), chunk.z(), false));
+        List<ChunkPos> chunks = FORCED.remove(helper);
+        // The tests next to this one share some of them: everything would stop there while they still work
+        chunks.stream().filter(chunk -> FORCED.values().stream().noneMatch(others -> others.contains(chunk)))
+                .forEach(chunk -> helper.getLevel().setChunkForced(chunk.x(), chunk.z(), false));
     }
 
     private static Viewer choose(GameTestHelper helper, BlockPos corner, List<Edit> edits) {
