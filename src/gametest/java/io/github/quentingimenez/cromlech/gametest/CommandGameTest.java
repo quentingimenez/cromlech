@@ -60,12 +60,16 @@ public class CommandGameTest {
 
         types(viewer, "point " + at(helper, 1, 1, 1), "point.added");
         types(viewer, "point " + at(helper, 2, 1, 1), "point.added");
-        types(viewer, "point", "point.added.polygon");
+        types(viewer, "point", "point.added.straight");
         helper.assertTrue(project(viewer).points().getLast().equals(viewer.player.blockPosition()),
                 "Not the point of the player");
         types(viewer, "point remove", "point.left");
         types(viewer, "polygon", "shape.polygon");
         helper.assertTrue(project(viewer).kind() == ShapeKind.POLYGON, "Not a polygon");
+        types(viewer, "point", "point.added.polygon");
+        types(viewer, "point remove", "point.left");
+        types(viewer, "straight", "shape.straight");
+        helper.assertTrue(project(viewer).kind() == ShapeKind.STRAIGHT, "The sides are not straight");
         types(viewer, "box", "shape.box");
         helper.assertTrue(project(viewer).kind() == ShapeKind.BOX, "Not a box");
         types(viewer, "point", "point.added.box");

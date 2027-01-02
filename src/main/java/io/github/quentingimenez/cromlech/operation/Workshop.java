@@ -262,12 +262,12 @@ public final class Workshop {
         return this.current(actor);
     }
 
-    /** From the box to the polygon, and back. */
+    /** To the next shape the points can draw. */
     public Project changeShape(ServerPlayer player) throws Refusal {
         Actor actor = Actor.of(player);
         Project project = this.current(actor);
         this.setShown(player.getUUID(), true);
-        return this.edit(actor, project.name(), Edit.otherShape());
+        return this.edit(actor, project.name(), Edit.nextShape());
     }
 
     /** Takes the point which is there, or puts down the one which is held. Gives its number, or 0 when it is put. */

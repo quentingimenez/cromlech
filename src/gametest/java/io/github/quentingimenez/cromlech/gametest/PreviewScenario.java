@@ -13,6 +13,7 @@ import io.github.quentingimenez.cromlech.operation.Refusal;
 import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.world.Content;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -103,6 +104,21 @@ final class PreviewScenario {
     private void checkSame(String when, Object seen, Object wanted) {
         if (!seen.equals(wanted))
             failed.add(when + ": " + seen + " and not " + wanted);
+    }
+
+    /** The key goes through the shapes, back to what the points tell. */
+    private void changeTheShape() {
+        checkSame("shape of three points", this.project().kind(), ShapeKind.STRAIGHT);
+        owner.sneak(true);
+        owner.waitTicks(5);
+        for (ShapeKind kind : List.of(ShapeKind.POLYGON, ShapeKind.BOX, ShapeKind.STRAIGHT)) {
+            owner.swapHands();
+            owner.waitTicks(5);
+            checkSame("shape after the key", this.project().kind(), kind);
+        }
+        owner.sneak(false);
+        owner.waitTicks(5);
+        checkSame("wands after the key", owner.countWands(), 1);
     }
 
     /** Clicks and wheel with nothing in front of the player, who looks north. */
@@ -363,6 +379,7 @@ final class PreviewScenario {
         int points = owner.askServer(server -> Workshop.of(server).store().all().iterator().next().points().size());
         if (points != 3)
             failed.add(points + " points and not 3: the wand does not work");
+        this.changeTheShape();
         this.pictures("1_selection");
         this.playInTheAir();
         this.leaveABlockOut();

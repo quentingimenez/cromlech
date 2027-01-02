@@ -21,6 +21,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -103,29 +104,17 @@ class PolygonTest {
     }
 
     @Test
-    void someWayAroundTheirPlaceMakesPointsAnOutline() {
-        assertFalse(Polygon.isDrawnBy(corners()));
-        assertFalse(Polygon.isDrawnBy(corners(0, 0)));
-        assertFalse(Polygon.isDrawnBy(corners(0, 0, 5, 5)));
-        assertFalse(Polygon.isDrawnBy(corners(0, 0, 2, 2, 5, 5)));
-        assertTrue(Polygon.isDrawnBy(corners(0, 0, 5, 0, 0, 5)));
-        // Crossed, with a corner inside: there are several ways to go around
-        assertFalse(Polygon.isDrawnBy(corners(0, 0, 9, 9, 9, 0, 0, 9, 4, 2)));
-        // Too large is no reason to take even more
-        assertTrue(Polygon.isDrawnBy(corners(0, 0, 1000, 0, 1000, 999)));
-    }
-
-    @Test
     void aPointOverAnotherOneIsNoOtherCorner() {
         assertEquals(corners(0, 0, 5, 0, 5, 5), Polygon.corners(corners(0, 0, 5, 0, 0, 0, 5, 5, 5, 0)));
-        assertTrue(Polygon.isDrawnBy(corners(0, 0, 5, 0, 5, 5, 0, 0)));
-        assertFalse(Polygon.isDrawnBy(corners(0, 0, 5, 0, 0, 0)));
     }
 
     @Test
     void pointsInNoOrderArePutAroundTheirPlace() {
         assertEquals(Polygon.columns(corners(0, 0, 6, 0, 6, 6, 0, 6)),
                 Polygon.columns(Polygon.corners(corners(0, 0, 6, 6, 6, 0, 0, 6))));
+        // From the first one, towards the neighbour which was chosen first
+        assertEquals(corners(0, 0, 6, 0, 6, 6, 0, 6), Polygon.corners(corners(0, 0, 6, 6, 6, 0, 0, 6)));
+        assertEquals(corners(0, 0, 0, 6, 6, 6, 6, 0), Polygon.corners(corners(0, 0, 6, 6, 0, 6, 6, 0)));
         // With others in the middle of the sides
         assertEquals(Polygon.columns(corners(0, 0, 6, 0, 6, 6, 0, 6)),
                 Polygon.columns(Polygon.corners(corners(0, 3, 6, 3, 0, 0, 6, 6, 3, 0, 3, 6, 6, 0, 0, 6))));
@@ -137,15 +126,22 @@ class PolygonTest {
     @Property
     void anOutlineStaysAsItIsDrawn(@ForAll("simplePolygons") List<Column> corners) {
         assertEquals(corners, Polygon.corners(corners));
-        assertTrue(Polygon.isDrawnBy(corners));
     }
 
     /** On a curve without any hollow, there is a single way around. */
     @Property
     void theOrderDoesNotMatterWithoutAHollow(@ForAll("curves") List<Column> corners) {
         List<Column> around = corners.stream().sorted(Comparator.comparingInt(Column::x)).toList();
-        assertTrue(Polygon.isDrawnBy(corners));
         assertEquals(Polygon.columns(around), Polygon.columns(Polygon.corners(corners)));
+    }
+
+    /** The building is turned with its points: they must still draw the same. */
+    @Property
+    void theirOrderTurnsWithThem(@ForAll("curves") List<Column> corners) {
+        for (UnaryOperator<Column> way : List.<UnaryOperator<Column>>of(PolygonTest::turn,
+                column -> new Column(-column.x(), column.z())))
+            assertEquals(Polygon.corners(corners).stream().map(way).toList(),
+                    Polygon.corners(corners.stream().map(way).toList()));
     }
 
     @Provide

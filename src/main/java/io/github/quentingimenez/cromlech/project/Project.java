@@ -10,6 +10,7 @@ import io.github.quentingimenez.cromlech.core.Column;
 import io.github.quentingimenez.cromlech.core.Motion;
 import io.github.quentingimenez.cromlech.core.Polygon;
 import io.github.quentingimenez.cromlech.core.Runs;
+import io.github.quentingimenez.cromlech.core.Straight;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -94,7 +95,7 @@ public record Project(String name, UUID owner, String ownerName, List<NameAndId>
 
     /** What the points draw: what the player wants, or what the points tell by themselves. */
     public ShapeKind kind() {
-        return chosenShape.orElseGet(() -> Polygon.isDrawnBy(this.corners()) ? ShapeKind.POLYGON : ShapeKind.BOX);
+        return chosenShape.orElseGet(() -> Straight.isDrawnBy(this.corners()) ? ShapeKind.STRAIGHT : ShapeKind.BOX);
     }
 
     /** The points seen from above, as corners. */
