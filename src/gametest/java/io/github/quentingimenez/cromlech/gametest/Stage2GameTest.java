@@ -211,7 +211,7 @@ public class Stage2GameTest {
         Viewer viewer = Viewer.builder(helper);
         viewer.box(ONE, ONE.east());
         BlockPos from = helper.absolutePos(ONE);
-        viewer.edit(Edit.shape(ShapeKind.POLYGON));
+        viewer.edit(Edit.shape(Optional.of(ShapeKind.POLYGON)));
         viewer.edit(Edit.movePoint(1, from.offset(900, 0, 0), viewer.level().dimension()));
         viewer.edit(Edit.addPoint(from.offset(0, 0, 900), viewer.level().dimension()));
         viewer.cannot("polygon.too_large", () -> Selection.of(project(viewer), new Scene(viewer.level()), 400_000));

@@ -147,11 +147,9 @@ public record Selection(Shape shape, Set<Cell> cells) {
     }
 
     private static Set<Column> columns(Project project, Scene scene, int largestVolume) throws Refusal {
-        List<Column> corners = project.points().stream().map(pos -> new Column(pos.getX(), pos.getZ())).toList();
+        List<Column> corners = project.corners();
         if (project.kind() == ShapeKind.POLYGON) {
-            Optional<Polygon.Problem> problem = Polygon.check(corners);
-            if (problem.isPresent())
-                throw new Refusal("polygon." + problem.get().name().toLowerCase(Locale.ROOT));
+            checkPolygon(corners);
             // Before it is told to be too far: no walk would help
             if (Polygon.area(corners) > largestVolume)
                 throw new TooLarge("polygon.too_large");
@@ -175,6 +173,12 @@ public record Selection(Shape shape, Set<Cell> cells) {
             for (int z = north; z <= south; z++)
                 columns.add(x, z);
         return columns;
+    }
+
+    static void checkPolygon(List<Column> corners) throws Refusal {
+        Optional<Polygon.Problem> problem = Polygon.check(corners);
+        if (problem.isPresent())
+            throw new Refusal("polygon." + problem.get().name().toLowerCase(Locale.ROOT));
     }
 
     private static void checkLoaded(Scene scene, List<Column> corners) throws Refusal {

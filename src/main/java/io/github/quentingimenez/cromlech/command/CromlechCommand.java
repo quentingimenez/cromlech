@@ -159,13 +159,14 @@ public final class CromlechCommand {
     }
 
     private static void addSelection(LiteralArgumentBuilder<CommandSourceStack> root) {
+        root.then(edits("auto", "shape.auto", (player, context) -> Edit.shape(Optional.empty())));
         for (ShapeKind kind : ShapeKind.values())
             root.then(edits(kind.getSerializedName(), "shape." + kind.getSerializedName(),
-                    (player, context) -> Edit.shape(kind)));
+                    (player, context) -> Edit.shape(Optional.of(kind))));
         root.then(literal("point").requires(CromlechPermission.USE.toRequirement())
-                .executes(run((workshop, player, context) -> addPoint(workshop, player, player.blockPosition())))
-                .then(argument("pos", BlockPosArgument.blockPos()).executes(run((workshop, player, context) -> addPoint(
-                        workshop, player, BlockPosArgument.getLoadedBlockPos(context, "pos")))))
+                .executes(run((workshop, player, context) -> Wand.addPoint(workshop, player, player.blockPosition())))
+                .then(argument("pos", BlockPosArgument.blockPos()).executes(run((workshop, player, context) -> Wand
+                        .addPoint(workshop, player, BlockPosArgument.getLoadedBlockPos(context, "pos")))))
                 .then(edits("clear", "point.cleared", (player, context) -> Edit.clearPoints()))
                 .then(literal("remove")
                         .executes(run((workshop, player, context) -> text("point.left",
@@ -206,10 +207,6 @@ public final class CromlechCommand {
                             edit(workshop, player, Edit.stopIgnoring(block));
                             return text("not_ignored_any_more", block);
                         }))));
-    }
-
-    private static Component addPoint(Workshop workshop, ServerPlayer player, BlockPos pos) throws Refusal {
-        return text("point.added", workshop.addPoint(player, pos).points().size(), pos.toShortString());
     }
 
     private static void addMotion(LiteralArgumentBuilder<CommandSourceStack> root) {

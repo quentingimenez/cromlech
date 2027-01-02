@@ -5,6 +5,7 @@ package io.github.quentingimenez.cromlech.core;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -38,6 +39,45 @@ public final class Polygon {
         if (corners.stream().allMatch(corner -> side(corners.get(0), corners.get(1), corner) == 0))
             return Optional.of(Problem.FLAT);
         return isCrossed(corners) ? Optional.of(Problem.CROSSED) : Optional.empty();
+    }
+
+    /**
+     * The corners some points make, seen from above. One over another one is no other corner. When the sides would
+     * cross, they are put in order around their place if there is a single way to do it: without one inside.
+     */
+    public static List<Column> corners(List<Column> points) {
+        List<Column> corners = points.stream().distinct().toList();
+        if (!check(corners).equals(Optional.of(Problem.CROSSED)))
+            return corners;
+        List<Column> around = around(corners);
+        return around.size() == corners.size() ? around : corners;
+    }
+
+    /** Whether some points draw a polygon by themselves. One which is too large is still what they draw. */
+    public static boolean isDrawnBy(List<Column> points) {
+        Optional<Problem> problem = check(corners(points));
+        return problem.isEmpty() || problem.get() == Problem.TOO_LARGE;
+    }
+
+    /** The ones with none further out, in order. They must not be all on one line. */
+    private static List<Column> around(List<Column> corners) {
+        List<Column> sorted = corners.stream().sorted(Comparator.comparingInt(Column::x).thenComparingInt(Column::z))
+                .toList();
+        List<Column> around = new ArrayList<>(border(sorted));
+        around.addAll(border(sorted.reversed()));
+        return around;
+    }
+
+    /** One side of the way around, without its end: the other side starts there. */
+    private static List<Column> border(List<Column> sorted) {
+        List<Column> border = new ArrayList<>();
+        for (Column corner : sorted) {
+            while (border.size() >= 2 && side(border.get(border.size() - 2), border.getLast(), corner) < 0)
+                border.removeLast();
+            border.add(corner);
+        }
+        border.removeLast();
+        return border;
     }
 
     /** Every column the polygon touches, when it is drawn between the middles of its corners. */

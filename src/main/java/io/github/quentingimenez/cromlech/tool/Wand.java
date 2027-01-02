@@ -10,6 +10,7 @@ import io.github.quentingimenez.cromlech.operation.Workshop;
 import io.github.quentingimenez.cromlech.preview.PreviewMode;
 import io.github.quentingimenez.cromlech.preview.Previews;
 import io.github.quentingimenez.cromlech.project.Project;
+import io.github.quentingimenez.cromlech.project.ShapeKind;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -100,8 +101,9 @@ public final class Wand {
         wand.set(DataComponents.ITEM_NAME, Component.translatable("cromlech.wand"));
         wand.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
         wand.set(DataComponents.MAX_STACK_SIZE, 1);
-        wand.set(DataComponents.LORE, new ItemLore(
-                Stream.of("use", "attack", "sneak_use", "sneak_attack", "use_air", "swap").map(Wand::line).toList()));
+        wand.set(DataComponents.LORE,
+                new ItemLore(Stream.of("use", "attack", "sneak_use", "sneak_attack", "use_air", "swap", "sneak_swap")
+                        .map(Wand::line).toList()));
         return wand;
     }
 
@@ -229,9 +231,17 @@ public final class Wand {
         }
     }
 
-    private static Component addPoint(Workshop workshop, ServerPlayer player, BlockPos pos) throws Refusal {
+    /** Adds a point, and tells what they draw once there may be a doubt. */
+    public static Component addPoint(Workshop workshop, ServerPlayer player, BlockPos pos) throws Refusal {
         Project project = workshop.addPoint(player, pos);
-        return Component.translatable("cromlech.point.added", project.points().size(), pos.toShortString());
+        int count = project.points().size();
+        if (count <= 2)
+            return Component.translatable("cromlech.point.added", count, pos.toShortString());
+        String key = switch (project.kind()) {
+            case BOX -> "cromlech.point.added.box";
+            case POLYGON -> "cromlech.point.added.polygon";
+        };
+        return Component.translatable(key, count, pos.toShortString());
     }
 
     private static Component removePoint(Workshop workshop, ServerPlayer player) throws Refusal {
@@ -274,12 +284,18 @@ public final class Wand {
         return InteractionResult.FAIL;
     }
 
-    /** The key to swap hands goes from before to after. Gives whether it was for the wand. */
+    /**
+     * The key to swap hands goes from before to after, and changes the shape while sneaking. Gives whether it was for
+     * the wand.
+     */
     public static boolean onSwap(ServerPlayer player) {
         if (!isHeldBy(player))
             return false;
         Workshop workshop = Workshop.of(player.level().getServer());
         tell(player, () -> {
+            // After, sneaking is only flying down
+            if (player.isShiftKeyDown() && workshop.mode(player.getUUID()) == PreviewMode.BEFORE)
+                return shapeText(workshop.changeShape(player).kind());
             PreviewMode mode = workshop.mode(player.getUUID()) == PreviewMode.AFTER
                     ? PreviewMode.BEFORE
                     : PreviewMode.AFTER;
@@ -287,6 +303,13 @@ public final class Wand {
             return modeText(mode);
         });
         return true;
+    }
+
+    public static Component shapeText(ShapeKind kind) {
+        return switch (kind) {
+            case BOX -> Component.translatable("cromlech.shape.box");
+            case POLYGON -> Component.translatable("cromlech.shape.polygon");
+        };
     }
 
     public static Component modeText(PreviewMode mode) {
