@@ -4,6 +4,7 @@
 package io.github.quentingimenez.cromlech.gametest;
 
 import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
 import io.github.quentingimenez.cromlech.Limits;
 import io.github.quentingimenez.cromlech.core.Cell;
@@ -28,7 +29,9 @@ import java.util.UUID;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPunchPacket;
 import net.minecraft.server.players.NameAndId;
@@ -36,6 +39,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.ItemLore;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
@@ -101,13 +105,136 @@ public class ProjectGameTest {
         helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
         Viewer viewer = Viewer.builder(helper);
         viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 1));
-        viewer.edit(Edit.shape(ShapeKind.POLYGON));
+        viewer.edit(Edit.shape(Optional.of(ShapeKind.POLYGON)));
         viewer.cannot("polygon.too_few", () -> viewer.workshop().plan(viewer.workshop().current(viewer.actor())));
         viewer.edit(Edit.addPoint(helper.absolutePos(new BlockPos(1, 1, 6)), helper.getLevel().dimension()));
         Selection triangle = selection(viewer);
         helper.assertTrue(triangle.cells().contains(cell(helper, 1, 1, 6)), "A corner is out");
         helper.assertTrue(triangle.cells().contains(cell(helper, 2, 1, 2)), "The middle is out");
         helper.assertFalse(triangle.cells().contains(cell(helper, 6, 1, 6)), "The far corner of the box is in");
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    private static BlockPos place(GameTestHelper helper, int x, int y, int z) {
+        return helper.absolutePos(new BlockPos(x, y, z));
+    }
+
+    private static void checkShape(Viewer viewer, ShapeKind kind, boolean isChosen) {
+        viewer.withProject(project -> {
+            viewer.helper.assertTrue(project.kind() == kind, "Not a " + kind + ": " + project.points());
+            viewer.helper.assertTrue(project.chosenShape().equals(isChosen ? Optional.of(kind) : Optional.empty()),
+                    "Chosen: " + project.chosenShape());
+        });
+    }
+
+    /** Nobody has to say what the points draw. */
+    @GameTest
+    public void thePointsTellTheShape(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 1));
+        checkShape(viewer, ShapeKind.BOX, false);
+
+        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 1, 1, 6)));
+        checkShape(viewer, ShapeKind.POLYGON, false);
+        helper.assertTrue(selection(viewer).cells().contains(cell(helper, 2, 1, 2)), "The middle is out");
+        helper.assertFalse(selection(viewer).cells().contains(cell(helper, 6, 1, 6)), "Still a box");
+
+        // Over a corner: it only tells how high
+        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 1, 3, 1)));
+        checkShape(viewer, ShapeKind.POLYGON, false);
+        helper.assertTrue(selection(viewer).top() == cell(helper, 0, 3, 0).y(), "Not as high as its points");
+        helper.assertFalse(selection(viewer).cells().contains(cell(helper, 6, 1, 6)), "A box once higher");
+
+        // Around them, but in no order: no outline can be told from them
+        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 6, 1, 6)));
+        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 3, 1, 2)));
+        viewer.can(() -> viewer.workshop().addPoint(viewer.player, place(helper, 3, 1, 5)));
+        checkShape(viewer, ShapeKind.BOX, false);
+        helper.assertTrue(selection(viewer).columns().size() == 6 * 6, "Not everything between the points");
+
+        viewer.edit(Edit.clearPoints());
+        checkShape(viewer, ShapeKind.BOX, false);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** With the wand in hand, without typing anything. */
+    @GameTest
+    public void theShapeChangesWithAKey(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(1, 1, 1), Blocks.STONE);
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 1));
+        viewer.player.setItemInHand(InteractionHand.MAIN_HAND, Wand.create());
+        viewer.player.setShiftKeyDown(true);
+        helper.assertTrue(
+                Wand.create().getOrDefault(DataComponents.LORE, ItemLore.EMPTY).lines().stream()
+                        .anyMatch(line -> line.getContents() instanceof TranslatableContents text
+                                && text.getKey().equals("cromlech.wand.sneak_swap")),
+                "The wand does not tell about it");
+
+        viewer.forgetPackets();
+        swap(viewer);
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.refusal.polygon.too_few")), "Told " + viewer.told());
+        checkShape(viewer, ShapeKind.BOX, false);
+
+        viewer.edit(Edit.addPoint(place(helper, 1, 1, 6), helper.getLevel().dimension()));
+        viewer.forgetPackets();
+        swap(viewer);
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.shape.box")), "Told " + viewer.told());
+        helper.assertTrue(Wand.isHeldBy(viewer.player), "The wand changed hand");
+        helper.assertTrue(viewer.workshop().mode(viewer.player.getUUID()) == PreviewMode.BEFORE, "It looks at after");
+        checkShape(viewer, ShapeKind.BOX, true);
+        helper.assertTrue(selection(viewer).columns().size() == 6 * 6, "Not a box");
+        // The same points, but not the same blocks
+        viewer.withProject(project -> helper.assertFalse(project.isWhere(project.withChosenShape(Optional.empty())),
+                "The same as an outline"));
+        // What the player said stays, whatever they add
+        viewer.edit(Edit.addPoint(place(helper, 0, 1, 3), helper.getLevel().dimension()));
+        checkShape(viewer, ShapeKind.BOX, true);
+
+        viewer.workshop().hide(viewer.player);
+        helper.assertTrue(Previews.countDrawn(viewer.player) == 0, "Not hidden");
+        viewer.forgetPackets();
+        swap(viewer);
+        helper.assertTrue(Previews.countDrawn(viewer.player) > 0, "The new shape is not drawn");
+        helper.assertTrue(viewer.told().equals(List.of("cromlech.shape.polygon")), "Told " + viewer.told());
+        // As the points tell: they decide again
+        checkShape(viewer, ShapeKind.POLYGON, false);
+
+        // A new selection starts without what was said for the last one
+        swap(viewer);
+        checkShape(viewer, ShapeKind.BOX, true);
+        viewer.edit(Edit.clearPoints());
+        checkShape(viewer, ShapeKind.BOX, false);
+
+        // After, sneaking is only flying down
+        viewer.edit(Edit.addPoint(place(helper, 1, 1, 1), helper.getLevel().dimension()));
+        viewer.edit(Edit.addPoint(place(helper, 6, 1, 1), helper.getLevel().dimension()));
+        viewer.edit(Edit.addPoint(place(helper, 1, 1, 6), helper.getLevel().dimension()));
+        viewer.can(() -> {
+            viewer.workshop().look(viewer.player, PreviewMode.AFTER);
+            return null;
+        });
+        swap(viewer);
+        helper.assertTrue(viewer.workshop().mode(viewer.player.getUUID()) == PreviewMode.BEFORE, "Still after");
+        checkShape(viewer, ShapeKind.POLYGON, false);
+        Viewer.leave(viewer);
+        helper.succeed();
+    }
+
+    /** In old files, the shape was a box even when nobody had chosen it. */
+    @GameTest
+    public void anOldProjectLetsItsPointsTell(GameTestHelper helper) {
+        Viewer viewer = Viewer.builder(helper);
+        viewer.box(new BlockPos(1, 1, 1), new BlockPos(6, 1, 1));
+        Project project = viewer.edit(Edit.addPoint(place(helper, 1, 1, 6), helper.getLevel().dimension()));
+        JsonObject saved = Project.CODEC.encodeStart(JsonOps.INSTANCE, project).getOrThrow().getAsJsonObject();
+        saved.addProperty("shape", "box");
+        Project read = Project.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+        helper.assertTrue(read.equals(project), "Read: " + read);
+        helper.assertTrue(read.kind() == ShapeKind.POLYGON, "Still a box");
         Viewer.leave(viewer);
         helper.succeed();
     }
@@ -264,7 +391,7 @@ public class ProjectGameTest {
     @GameTest
     public void projectSurvivesTheSave(GameTestHelper helper) {
         Project project = new Project("full", UUID.randomUUID(), "Owner",
-                List.of(new NameAndId(UUID.randomUUID(), "Guest")), Level.NETHER, ShapeKind.POLYGON,
+                List.of(new NameAndId(UUID.randomUUID(), "Guest")), Level.NETHER, Optional.of(ShapeKind.POLYGON),
                 List.of(new BlockPos(1, 2, 3), new BlockPos(-4, 5, 6), new BlockPos(7, -8, 9)),
                 Optional.of(new Height(-3, 12)), List.of("#minecraft:leaves", "minecraft:dirt"),
                 List.of(new BlockPos(10, 11, 12)), List.of(new BlockPos(13, 14, 15)),

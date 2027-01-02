@@ -11,6 +11,7 @@ import io.github.quentingimenez.cromlech.project.ShapeKind;
 import io.github.quentingimenez.cromlech.tool.Wand;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.IntStream;
 import net.fabricmc.fabric.api.gametest.v1.GameTest;
 import net.minecraft.core.BlockPos;
@@ -233,7 +234,7 @@ public class Stage4GameTest {
     public void aFarShapeDoesNotSlowTheServer(GameTestHelper helper) {
         Viewer viewer = Viewer.builder(helper);
         viewer.can(() -> viewer.workshop().create(viewer.actor(), null, viewer.level().dimension()));
-        viewer.edit(Edit.shape(ShapeKind.POLYGON));
+        viewer.edit(Edit.shape(Optional.of(ShapeKind.POLYGON)));
         BlockPos middle = helper.absolutePos(LOW).offset(20_000, 0, 20_000);
         for (int i = 0; i < 12; i++) {
             double angle = Math.PI * (i + 0.5) / 6;

@@ -71,13 +71,15 @@ Until you apply, only you see it. Nothing to install for the players.
 | Sneak + right click a point | Take it, then put it somewhere else |
 | Sneak + left click a block | Leave this block out, or take it in again |
 | Swap hands (F) | Go from before to after |
+| Sneak + swap hands (F) | Go from a box to an outline, and back |
 | Right click in the air | Take the frame, or the building in the view after: the wheel pushes it where you look |
 
 To look at what comes after, you must be able to fly: creative or spectator mode. Everything also has its [command](#commands).
 
 ## Choose exactly what moves
 
-- **A box or any outline**: two corners are enough, and `/cromlech polygon` follows the shape of an odd building.
+- **A box or any outline**: two corners make a box, and from the third one the outline follows your points around an odd
+  building. Not what you want? Sneak + F changes it at once.
 - **The right height**: it goes up to the first empty layer by itself, or from where to where you say.
 - **Not the water, not the trees**: `/cromlech ignore minecraft:water` leaves a block alone everywhere, and a whole family with
   its tag, such as `#minecraft:leaves`.
@@ -147,7 +149,7 @@ All of them start with `/cromlech`.
 | `wand` | Gives the wand |
 | `new [name]`, `open <name>`, `list`, `delete <name>` | Your projects |
 | `share <player>`, `unshare <player>` | Lets somebody look at the project |
-| `box`, `polygon` | What the points draw |
+| `auto`, `box`, `polygon` | What the points draw: chosen from them, everything between them, or the outline they are the corners of |
 | `point [x y z]`, `point remove [number]`, `point clear` | Points without the wand |
 | `height <bottom> <top>`, `height auto` | From where to where |
 | `ignore <block>`, `unignore <block>` | Leaves a block or a tag alone |

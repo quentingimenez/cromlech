@@ -99,11 +99,25 @@ public interface Edit {
     /** Without any point, what was decided for the last selection is over. What is ignored everywhere stays. */
     static Edit clearPoints() {
         return project -> project.withPoints(List.of()).withExceptions(List.of(), List.of())
-                .withHeight(Optional.empty()).withMotion(Motion.NONE, false).withLand(Map.of());
+                .withHeight(Optional.empty()).withMotion(Motion.NONE, false).withLand(Map.of())
+                .withChosenShape(Optional.empty());
     }
 
-    static Edit shape(ShapeKind kind) {
-        return project -> project.withKind(kind);
+    /** What the points draw, or nothing to let them tell. */
+    static Edit shape(Optional<ShapeKind> kind) {
+        return project -> project.withChosenShape(kind);
+    }
+
+    /** From the box to the polygon, and back. Once it is what the points tell, they decide again. */
+    static Edit otherShape() {
+        return project -> {
+            ShapeKind other = project.kind() == ShapeKind.BOX ? ShapeKind.POLYGON : ShapeKind.BOX;
+            // Otherwise the outline would disappear
+            if (other == ShapeKind.POLYGON)
+                Selection.checkPolygon(project.corners());
+            Project told = project.withChosenShape(Optional.empty());
+            return told.kind() == other ? told : project.withChosenShape(Optional.of(other));
+        };
     }
 
     static Edit height(Optional<Height> height) {
